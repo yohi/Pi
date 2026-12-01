@@ -260,6 +260,13 @@ SH
 cat > "$tmp/mock-bin/iperf3" <<'SH'
 #!/usr/bin/env bash
 printf 'iperf3 %s\n' "$*" >> "$MOCK_LOG"
+case " $* " in
+  *' -u -b '*) stage="${*#* -u -b }"; stage="udp-${stage%% *}" ;;
+  *' -R '*) stage=tcp-reverse ;;
+  *' -s '*) stage=server ;;
+  *) stage=tcp-forward ;;
+esac
+if [[ "$stage" == "${MOCK_IPERF_FAIL_STAGE:-}" ]]; then exit "${MOCK_IPERF_FAIL_RC:-1}"; fi
 SH
 chmod +x "$tmp/mock-bin/ip" "$tmp/mock-bin/iperf3"
 printf 'host\n' > "$tmp/config/role"
@@ -280,3 +287,100 @@ if (( EUID == 0 )); then
   [[ ! -s "$MOCK_LOG" ]]
 fi
 echo 'PASS explicit bounded benchmarks and PAN route/bind guards'
+
+# F-001: real production functions under a conditional subshell (as in
+# run_action), in addition to direct CLI. Extract definitions, not dispatch.
+awk '$0 == "case \"${1:-}\" in" {found=1; exit} {print} END {if(!found) exit 1}' "$bin" > "$tmp/bench-functions.sh"
+cat > "$tmp/mock-bin/curl" <<'SH'
+#!/usr/bin/env bash
+case " $* " in
+  *' https://speed.cloudflare.com/__down?bytes=25000000 '*) stage=download ;;
+  *' https://speed.cloudflare.com/__up '*) stage=upload ;;
+  *) exit 99 ;;
+esac
+printf 'curl %s\n' "$stage" >> "$MOCK_LOG"
+if [[ "$stage" == upload ]]; then cat >/dev/null || exit 98; fi
+# curl can print write-out even on failure; must not display such a result.
+printf '%s\n' 1000000
+if [[ "$stage" == "${MOCK_CURL_FAIL_STAGE:-}" ]]; then exit "${MOCK_CURL_FAIL_RC:-7}"; fi
+SH
+cat > "$tmp/mock-bin/head" <<'SH'
+#!/usr/bin/env bash
+if [[ "$*" == '-c 10000000 /dev/zero' ]]; then
+  if [[ "${MOCK_HEAD_FAIL:-0}" == 1 ]]; then exit 9; fi
+fi
+exec /usr/bin/head "$@"
+SH
+chmod +x "$tmp/mock-bin/curl" "$tmp/mock-bin/head"
+export MOCK_WIFI_STATE='100 (connected)' MOCK_WIFI_PROFILE='Test-STA'
+export MOCK_IPERF_FAIL_STAGE='' MOCK_IPERF_FAIL_RC=1 MOCK_CURL_FAIL_STAGE='' MOCK_CURL_FAIL_RC=7 MOCK_HEAD_FAIL=0
+
+# Keep the invocation under test outside any newly started Bash's conditional
+# context for CLI; explicitly suppress errexit inside the real functions for
+# the conditional variant. Record exact exit code and call history.
+bench_case() {
+  local mode="$1" expected_rc="$2" expected_history="$3" error="$4" rc=0
+  shift 4
+  : > "$MOCK_LOG"
+  if [[ "$mode" == cli ]]; then
+    "$bin" bench "$@" > "$tmp/bench.out" 2>&1 || rc=$?
+  else
+    bash -c 'source "$1"; shift; ( "$@" ) || exit "$?"' _ \
+      "$tmp/bench-functions.sh" "bench_$1" "${@:2}" > "$tmp/bench.out" 2>&1 || rc=$?
+  fi
+  if [[ "$rc" != "$expected_rc" ]]; then
+    cat "$tmp/bench.out" >&2
+    printf 'FAIL %s %s expected exit %s, got %s\n' "$mode" "$*" "$expected_rc" "$rc" >&2
+    exit 1
+  fi
+  local history
+  history=$(awk '
+    /^iperf3 / {
+      if ($0 ~ / -u -b /) {for(i=1;i<=NF;i++) if($i=="-b") {print "udp-"$(i+1); break}}
+      else if ($0 ~ / -R$/) print "tcp-reverse"
+      else print "tcp-forward"
+    }
+    /^curl / {print $2}
+  ' "$MOCK_LOG")
+  [[ "$history" == "$expected_history" ]] || {
+    printf 'FAIL %s %s: unexpected history:\n%s\n' "$mode" "$*" "$history" >&2; exit 1;
+  }
+  if [[ -n "$error" ]]; then grep -Fq -- "$error" "$tmp/bench.out"; fi
+}
+for mode in cli conditional; do
+  printf 'host\n' > "$tmp/config/role"
+  bench_case "$mode" 0 $'tcp-forward\ntcp-reverse' '' pan
+  MOCK_IPERF_FAIL_STAGE=tcp-forward bench_case "$mode" 1 tcp-forward 'TCP Host to Pi benchmark failed (exit 1)' pan
+  MOCK_IPERF_FAIL_STAGE=tcp-reverse bench_case "$mode" 1 $'tcp-forward\ntcp-reverse' 'TCP Pi to Host benchmark failed (exit 1)' pan
+  MOCK_IPERF_FAIL_STAGE=udp-300K bench_case "$mode" 1 $'udp-100K\nudp-200K\nudp-300K' 'UDP Host to Pi 300K benchmark failed (exit 1)' pan --udp
+  MOCK_IPERF_FAIL_STAGE=tcp-forward MOCK_IPERF_FAIL_RC=124 bench_case "$mode" 124 tcp-forward 'TCP Host to Pi benchmark failed (exit 124)' pan
+  bench_case "$mode" 0 $'udp-100K\nudp-200K\nudp-300K\nudp-500K' '' pan --udp
+
+  printf 'pi\n' > "$tmp/config/role"
+  MOCK_CURL_FAIL_STAGE=download bench_case "$mode" 7 download 'WAN download benchmark failed (exit 7)' wan
+  if grep -Eq '^(Download|Upload):' "$tmp/bench.out"; then exit 1; fi
+  MOCK_CURL_FAIL_STAGE=upload bench_case "$mode" 7 $'download\nupload' 'WAN upload benchmark failed (exit 7)' wan
+  grep -Fxq 'Download: 8.00 Mbps' "$tmp/bench.out"
+  if grep -q '^Upload:' "$tmp/bench.out"; then exit 1; fi
+  MOCK_HEAD_FAIL=1 bench_case "$mode" 9 $'download\nupload' 'WAN upload benchmark failed (exit 9)' wan
+  if grep -q '^Upload:' "$tmp/bench.out"; then exit 1; fi
+  bench_case "$mode" 0 $'download\nupload' '' wan
+  grep -Fxq 'Download: 8.00 Mbps' "$tmp/bench.out"
+  grep -Fxq 'Upload: 8.00 Mbps' "$tmp/bench.out"
+  printf 'PASS F-001 T01-T07,T09 (%s); upload producer pipefail\n' "$mode"
+done
+# Exercise the unchanged actual run_action (only YES confirmation mocked).
+# It must report the failed action and continue, not exit the menu.
+printf 'host\n' > "$tmp/config/role"
+: > "$MOCK_LOG"
+MOCK_IPERF_FAIL_STAGE=tcp-forward bash -c '
+  source "$1"
+  confirm() { return 0; }
+  run_action bench_pan
+  echo MENU_CONTINUES
+' _ "$tmp/bench-functions.sh" > "$tmp/bench.out" 2>&1
+grep -Fq 'TCP Host to Pi benchmark failed (exit 1)' "$tmp/bench.out"
+grep -Fq 'Action failed; no automatic retry.' "$tmp/bench.out"
+grep -Fxq MENU_CONTINUES "$tmp/bench.out"
+[[ $(grep -c '^iperf3 ' "$MOCK_LOG") == 1 ]]
+printf 'PASS F-001 T08 conditional execution and actual run_action continuation\n'
