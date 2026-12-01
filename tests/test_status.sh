@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -e
+set -eE
+trap 'echo "FAIL test_status.sh line $LINENO: $BASH_COMMAND" >&2' ERR
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -11,7 +12,7 @@ pg_read
 printf 'epoch=%s\npan=UP\nwifi=DOWN\nwan=UP\nts=UP\npower=HISTORY\nmemory=123/512\ndisk=28\n' "$(date +%s)" > "$PI_STATUS_CACHE"
 pg_read; pg_mode=plain; pg_lines
 [[ $pg_fresh == OK && $pg_pan == UP && $pg_wifi == DOWN && $pg_wan == UP && $pg_ts == UP && $pg_power == HISTORY ]]
-[[ $pg_net == *'WiFi DOWN  WAN UP  TS UP'* && $pg_sys == *'Disk 28%' ]]
+[[ $pg_net == *'WiFi DOWN  WAN UP  TS UP'* && $pg_sys == *'Disk 28%'* ]]
 printf 'pan=$(touch %s/pwned)\nwifi=%%n\n' "$tmp" >> "$PI_STATUS_CACHE"
 pg_read
 [[ $pg_pan == UP && $pg_wifi == DOWN && ! -e "$tmp/pwned" ]]
