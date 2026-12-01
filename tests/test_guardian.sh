@@ -260,8 +260,9 @@ SH
 cat > "$tmp/mock-bin/iperf3" <<'SH'
 #!/usr/bin/env bash
 printf 'iperf3 %s\n' "$*" >> "$MOCK_LOG"
-case " $* " in
-  *' -u -b '*) stage="${*#* -u -b }"; stage="udp-${stage%% *}" ;;
+args="$*"
+case " $args " in
+  *' -u -b '*) stage="${args#* -u -b }"; stage="udp-${stage%% *}" ;;
   *' -R '*) stage=tcp-reverse ;;
   *' -s '*) stage=server ;;
   *) stage=tcp-forward ;;
