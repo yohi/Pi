@@ -98,7 +98,16 @@ pg_color() {
         host) index=205; basic=5;; memory|path) index=141; basic=5;;
         info) index=81; basic=6;; *) index=252; basic=7;;
     esac
-    if [ "$pg_mode" = zsh ]; then value=${value//%/%%}; fi
+    if [ "$pg_mode" = zsh ]; then
+        # Zsh can interpret a leading % in a substitution pattern as an
+        # end anchor. Split on literal percent characters instead.
+        local remaining=$value escaped=''
+        while [[ $remaining == *%* ]]; do
+            escaped="$escaped${remaining%%[%]*}%%"
+            remaining=${remaining#*[%]}
+        done
+        value="$escaped$remaining"
+    fi
     pg_piece=$value
     [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ] || return 0
     case "${TERM:-}" in

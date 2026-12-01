@@ -115,6 +115,17 @@ if command -v zsh >/dev/null; then
             source "$1"
             pg_identity_init
             [[ $pg_identity == "$(id -un)" && $pg_identity != wrong-user ]]
+            # Isolate percent escaping from color and prompt expansion.
+            pg_mode=zsh
+            NO_COLOR=1
+            pg_color good "PAN UP"
+            [[ "$pg_piece" == "PAN UP" ]]
+            pg_color info "Disk 28%"
+            [[ "$pg_piece" == "Disk 28%%" ]]
+            pg_color info "%a%%b%"
+            [[ "$pg_piece" == "%%a%%%%b%%" ]]
+            [[ "$(print -Pr -- "$pg_piece")" == "%a%%b%" ]]
+            unset NO_COLOR
             pg_demo
             for width in 40 80 120; do
                 COLUMNS=$width
