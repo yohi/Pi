@@ -147,3 +147,70 @@ if command -v zsh >/dev/null; then
     done
 fi
 echo 'PASS expanded Zsh prompt text and actual effective user'
+
+# Actual interactive source and prompt hooks under nounset, with a PTY so
+# SSH login dashboard behavior is exercised as well as ordinary rendering.
+if command -v script >/dev/null; then
+    export PI_NOUNSET_BODY='
+        unset PI_STATUS_BASH_LOADED PI_STATUS_ZSH_LOADED PI_STATUS_LOGIN_SHOWN
+        unset PI_STATUS_FONT PI_STATUS_NERD_FONT NO_COLOR
+        if [ -n "${BASH_VERSION:-}" ]; then
+            unset PROMPT_COMMAND
+            hook=_pg_bash_prompt
+        else
+            hook=_pg_zsh_prompt
+        fi
+        if [ "$PI_NOUNSET_SSH" = yes ]; then
+            export SSH_CONNECTION="192.0.2.10 54321 192.0.2.20 22"
+        else
+            unset SSH_CONNECTION
+        fi
+        source "$PI_NOUNSET_PROMPT" || exit 31
+        source "$PI_NOUNSET_PROMPT" || exit 32
+        case $- in *u*) ;; *) exit 33;; esac
+        if [ -n "${BASH_VERSION:-}" ]; then
+            [[ "${#PROMPT_COMMAND[@]}" == 1 && "${PROMPT_COMMAND[0]}" == "$hook" ]] || exit 34
+        else
+            [[ "${#precmd_functions[@]}" == 1 && "${precmd_functions[1]}" == "$hook" ]] || exit 34
+        fi
+        if [ "$PI_NOUNSET_SSH" = yes ]; then
+            [[ "${PI_STATUS_LOGIN_SHOWN:-}" == 1 ]] || exit 35
+        else
+            [[ -z "${PI_STATUS_LOGIN_SHOWN:-}" ]] || exit 35
+        fi
+        true
+        "$hook" || exit 36
+        [[ "$pg_fresh" == "$PI_NOUNSET_FRESH" && "$pg_prompt" == *"PAN $PI_NOUNSET_PAN"* ]] || exit 37
+        if (exit 7); then exit 38; else "$hook" || [[ $? == 7 ]] || exit 39; fi
+        [[ "$pg_prompt" == *"EXIT 7"* ]] || exit 40
+        case $- in *u*) ;; *) exit 41;; esac
+        printf "%s\n" NOUNSET_OK
+    '
+    printf 'epoch=%s\npan=UP\nwifi=UP\ndisk=28\n' "$(date +%s)" > "$tmp/nounset-cache"
+    for shell in bash zsh; do
+        if ! command -v "$shell" >/dev/null; then echo "SKIP $shell nounset (not installed)"; continue; fi
+        export PI_NOUNSET_PROMPT="$root/shell/prompt.$shell"
+        if [[ $shell == bash ]]; then
+            cmd='bash --noprofile --norc -u -i -c "$PI_NOUNSET_BODY"'
+        else
+            cmd='zsh -f -u -i -c "$PI_NOUNSET_BODY"'
+        fi
+        for ssh in no yes; do
+            export PI_NOUNSET_SSH="$ssh"
+            for cache in missing present; do
+                if [[ $cache == present ]]; then
+                    export PI_STATUS_CACHE="$tmp/nounset-cache" PI_NOUNSET_FRESH=OK PI_NOUNSET_PAN=UP
+                else
+                    export PI_STATUS_CACHE="$tmp/missing-cache" PI_NOUNSET_FRESH=UNKNOWN PI_NOUNSET_PAN=UNKNOWN
+                fi
+                out=$(timeout 15s script -qec "$cmd" /dev/null) || { printf '%s\n' "$out" >&2; exit 1; }
+                [[ $out == *NOUNSET_OK* ]] || { printf '%s\n' "$out" >&2; exit 1; }
+                count=$(grep -c 'Raspberry Pi status' <<< "$out" || :)
+                if [[ $ssh == yes ]]; then [[ $count == 1 ]]; else [[ $count == 0 ]]; fi
+                printf 'PASS %s interactive nounset ssh=%s cache=%s\n' "$shell" "$ssh" "$cache"
+            done
+        done
+    done
+else
+    echo 'SKIP interactive nounset (script unavailable)'
+fi
