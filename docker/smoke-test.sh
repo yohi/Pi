@@ -34,18 +34,10 @@ for shell in bash zsh; do
         cmd='zsh -i'
     fi
     out=$(printf 'pi-font status\npi-font nerd\npi-status\npi-font ascii\npi-font auto\nfalse\nexit 0\n' | timeout 15s script -qec "$cmd" /dev/null)
-    [[ "$out" == *'Raspberry Pi status'* && "$out" == *'PAN'* && "$out" == *'WIFI'* && "$out" == *'EXIT 1'* && "$out" == *'Effective: nerd'* && "$out" == *'Effective: ascii'* && "$out" == *$'\uF1EB'* && "$out" == *$'\uF293'* && "$out" == *$'\uF315'* && "$out" == *$'\uF2C9'* && "$out" == *$'\u276F'* && "$out" == *'Up 2d14h32m'* ]] || { printf '%s\n' "$out" >&2; exit 1; }
-    # Strip CSI escapes from the PTY transcript, then reject observed artifacts.
-    visible=$(printf '%s' "$out" | sed -E  and login dashboard\n' "$shell"
-done
-echo 'PASS Docker synthetic scenarios and shell startup'
-s/\033\\[[0-?]*[ -/]*[@-~]//g')
-    [[ "$visible" != *'UP%'* && "$visible" != *'28%%'* && "$visible" != * && "$visible" != *wrong-user* ]] || { printf '%s\n' "$visible" >&2; exit 1; }
-    [[ "$visible" == *'Disk 28%'* && "$visible" == *' pi'* ]]
-    printf 'PASS %s interactive prompt and login dashboard\n' "$shell"
-done
-echo 'PASS Docker synthetic scenarios and shell startup'
-\u276F%'* && "$visible" != *wrong-user* ]] || { printf '%s\n' "$visible" >&2; exit 1; }
+    [[ "$out" == *'Raspberry Pi status'* && "$out" == *'PAN'* && "$out" == *'WiFi'* && "$out" == *'EXIT 1'* && "$out" == *'Effective: nerd'* && "$out" == *'Effective: ascii'* && "$out" == *$'\uF1EB'* && "$out" == *$'\uF293'* && "$out" == *$'\uF315'* && "$out" == *$'\uF2C9'* && "$out" == *$'\u276F'* && "$out" == *'Up 2d14h32m'* ]] || { printf '%s\n' "$out" >&2; exit 1; }
+    # Strip SGR codes and reject the observed artifacts in actual PTY output.
+    visible=$(printf '%s' "$out" | sed -E "s/$(printf '\033')\\[[0-9;]*m//g")
+    [[ "$visible" != *'UP%'* && "$visible" != *'28%%'* && "$visible" != *$'\u276F%'* && "$visible" != *wrong-user* ]] || { printf '%s\n' "$visible" >&2; exit 1; }
     [[ "$visible" == *'Disk 28%'* && "$visible" == *' pi'* ]]
     printf 'PASS %s interactive prompt and login dashboard\n' "$shell"
 done

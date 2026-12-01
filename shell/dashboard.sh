@@ -208,6 +208,7 @@ pg_prompt_lines() {
     pg_prompt="$pg_net"$'\n'"$pg_sys"$'\n'"$pg_context"$'\n'"$pg_input"
 }
 
+
 # The login dashboard and prompt use the same palette, icons and segment layout.
 pg_status_lines() {
     local host=$1 wifi temp ram disk
@@ -216,7 +217,8 @@ pg_status_lines() {
     pg_begin
     if [ -n "$host" ]; then
         if [ "$pg_font_effective" = ascii ]; then host="[Pi] $host"; fi
-        pg_add host 
+        pg_add host $'\uF315' "$host"
+    fi
     pg_state_tone "$pg_pan"; pg_add "$pg_tone" $'\uF293' "PAN $pg_pan"
     wifi="WiFi $pg_wifi"
     if [ "$pg_wifi" = UP ] && [ "$pg_signal" != UNKNOWN ]; then wifi="WiFi UP $pg_signal""dBm"; fi
@@ -242,36 +244,8 @@ pg_status_lines() {
     pg_state_tone "$pg_power"; pg_add "$pg_tone" $'\uF0E7' "Power $pg_power"
     pg_add info $'\uF0A0' "$disk"
     pg_add muted $'\uF017' "Up $pg_uptime"
-    pg_sys=$pg_row\uF315' "$host"
-    fi
-    pg_state_tone "$pg_pan"; pg_add "$pg_tone" $'\uF293' "PAN $pg_pan"
-    wifi="WiFi $pg_wifi"
-    if [ "$pg_wifi" = UP ] && [ "$pg_signal" != UNKNOWN ]; then wifi="WiFi $pg_signal""dBm"; fi
-    pg_state_tone "$pg_wifi"; pg_add "$pg_tone" $'\uF1EB' "$wifi"
-    pg_state_tone "$pg_wan"; pg_add "$pg_tone" $'\uF0AC' "WAN $pg_wan"
-    pg_state_tone "$pg_ts"; pg_add "$pg_tone" $'\uF023' "TS $pg_ts"
-    pg_state_tone "$pg_ap"; pg_add "$pg_tone" $'\uF09E' "AP $pg_ap"
-    if [ "$pg_fresh" != OK ]; then pg_state_tone "$pg_fresh"; pg_add "$pg_tone" '' "[$pg_fresh]"; fi
-    pg_net=$pg_row
-    pg_begin
-    temp="Temp $pg_temp"; if [ "$pg_temp" != UNKNOWN ]; then
-        if [ "$pg_font_effective" = nerd ]; then temp="$temp"$'\u00B0''C'; else temp="$temp C"; fi
-    fi
-    ram="RAM $pg_memory"; [ "$pg_memory" = UNKNOWN ] || ram="$ram""MiB"
-    disk="Disk $pg_disk"; [ "$pg_disk" = UNKNOWN ] || disk="$disk%"
-    pg_tone=warn
-    case "$pg_temp" in
-        UNKNOWN) pg_tone=muted;;
-        [0-9][0-9][0-9].*|[89][0-9].*) pg_tone=bad;;
-    esac
-    pg_add "$pg_tone" $'\uF2C9' "$temp"
-    pg_add memory $'\uF2DB' "$ram"
-    pg_state_tone "$pg_power"; pg_add "$pg_tone" $'\uF0E7' "Power $pg_power"
-    pg_add info $'\uF0A0' "$disk"
-    pg_add muted $'\uF017' "Up $pg_uptime"
     pg_sys=$pg_row
 }
-
 pg_lines() { pg_status_lines ''; }
 pg_dashboard() {
     local host=${HOSTNAME:-${HOST:-pi}}
