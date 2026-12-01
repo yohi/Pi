@@ -23,6 +23,8 @@ jobs:
           bash -n bin/pi-status bin/pi-status-refresh
           zsh -n shell/prompt.zsh
           bash tests/test_status.sh
+          bash -n bin/pi-shell
+          bash tests/test_shell_user.sh
       - name: Offline mock tests
         run: |
           sudo bash tests/test_guardian.sh

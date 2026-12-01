@@ -137,7 +137,7 @@ sudo pi-panctl recovery legacy-disable # 旧タイマーの明示的停止（必
 sudo pi-pan-guardian-uninstall
 ```
 
-インストールしたプログラム/タイマーだけ削除します。**既存のNetworkManagerプロファイル、生成したリカバリAP、PSK、`/etc/pi-pan-guardian` は消しません。** 元に戻す必要がある場合は別途Human Owner判断が必要です。
+インストールしたプログラム/タイマーだけ削除します。シェル機能も導入済みなら同時に削除されます。Guardianだけ残したい場合のシェル単独削除、またはGuardianだけ削除する `--guardian-only` は第6節を参照してください。**既存のNetworkManagerプロファイル、生成したリカバリAP、PSK、`/etc/pi-pan-guardian` は消しません。** 元に戻す必要がある場合は別途Human Owner判断が必要です。
 
 ## 5. 検証・残余リスク
 
@@ -159,17 +159,91 @@ sha256sum -c MANIFEST.sha256
 - BlueZ NAP registration: https://github.com/bluez/bluez/blob/master/doc/org.bluez.NetworkServer.rst
 - Raspberry Pi Zero 2 W wireless: https://www.raspberrypi.com/documentation/computers/zero.html
 
-## Optional Pi shell dashboard
+## 6. シェルダッシュボード（任意・Guardianから独立）
 
-Install the existing Pi role with the explicit extra flag `--shell-dashboard` (use a reviewed commit SHA for both bootstrap URL and --ref). The status timer is installed/enabled only with that flag. It reads local observations every 30 seconds; it never changes network profiles or performs an active WAN probe. Existing Guardian installation still performs its original PAN autoconnect setup.
+システムへの導入（root）とユーザーごとの有効化（一般ユーザー）を分離しています。Dockerは検証専用で、Pi実機への導入には不要です。
 
-Run `pi-status` as a normal user for details. For Bash, add the following guarded line to your own ~/.bashrc (Zsh: ~/.zshrc and prompt.zsh):
+| 操作 | コマンド（install.shの引数） |
+|---|---|
+| Pi Guardianのみ | `--role pi` |
+| Ubuntu Host Guardianのみ | `--role host` |
+| Pi Guardianとシェル機能を同時導入 | `--role pi --shell-dashboard` |
+| シェル機能のみ導入・更新 | `--shell-only` |
+| シェル機能のみ削除 | `--shell-only --uninstall` |
+| シェル配布ファイルの検証 | `--shell-only --dry-run` / `--shell-only --offline-test` |
+
+### シェル機能だけを導入・更新
+
+以下はmaster反映後の例です。実運用ではレビュー済みの完全なcommit SHAをREFに指定し、取得するinstall.shと--refを同じ値にしてください。
+
+```sh
+REF=master
+curl -fsSLo install.sh "https://raw.githubusercontent.com/yohi/Pi/$REF/install.sh"
+less install.sh
+sudo sh install.sh --ref "$REF" --shell-only --dry-run
+sudo sh install.sh --ref "$REF" --shell-only
+```
+
+再実行でシェル機能を更新できます。シェル単独経路は必要なファイルだけ取得し、MANIFESTの対応するSHA-256を検証します。Guardianのファイル、PANプロファイル、Wi-Fi、Bluetooth、既存Guardianタイマー、パッケージには変更を加えません。稼働中のsystemdが必要で、`pi-status.timer` を有効化します。各観測用コマンドが存在しない場合はUNKNOWN表示になります。combined経路は従来のGuardian設定処理も実行します。
+
+### ユーザーごとの有効化・無効化
+
+rootやsudoではなく、対象の一般ユーザーで実行してください。シェル指定を省略した場合はOSに登録されたログインシェルを使用します。
+
+```sh
+pi-shell enable bash
+# Zshの場合
+pi-shell enable zsh
+pi-shell status zsh
+pi-shell version
+```
+
+新しいシェルまたはSSHセッションで反映されます。Bashは~/.bashrc、ZshはZDOTDIR（未指定ならHOME）の.zshrcに、存在確認付きの管理対象1行を追加します。既存の手動source設定は重複追加・削除しません。symlinkや他ユーザー所有のrcは拒否します。ファイルの既存パーミッションを維持し、rcを実行せずに編集します。編集の際に末尾改行が追加される場合があります。ほかの編集と同時に実行しないでください。
+
+```sh
+pi-shell disable bash
+pi-shell disable zsh
+```
+
+手動で設定する場合（Bashの例、Zshならprompt.zsh）:
 
 ```sh
 [ ! -r /usr/local/share/pi-status/prompt.bash ] || . /usr/local/share/pi-status/prompt.bash
 ```
 
-This is an opt-in prompt replacement; no rc file is written by the installer. It shows an SSH dashboard once per interactive shell and cached status at each prompt. Font mode defaults to `auto` (safe ASCII fallback). See the font selection section below; `PI_STATUS_FONT=nerd` still works as an explicit override. Existing custom prompts/hooks may conflict; remove the source line and start a fresh shell to restore the prior prompt. Stop sampling with `sudo systemctl disable --now pi-status.timer`. No network action is triggered by the display.
+既存のカスタムプロンプトとの競合時は手動設定を選択してください。インストーラ自身はユーザーrc、ログインシェル、SSH設定を変更しません。
+
+### シェル機能のみのアンインストール
+
+必要なら先に一般ユーザーで `pi-shell disable bash` または `pi-shell disable zsh` を実行し、システム側を削除します。
+
+```sh
+sudo pi-shell-uninstall
+# または、上記と同じrefのinstall.shから
+sudo sh install.sh --ref "$REF" --shell-only --uninstall
+```
+
+削除対象はシェル機能のコマンド、共有ファイル、バージョン記録、専用systemd unitとキャッシュだけです。Guardian本体は保持します。ユーザーrcの管理行は自動削除しませんが、共有ファイルがなくなると次のシェル起動時に何もしません。従来の `sudo pi-pan-guardian-uninstall` は両方を削除し、`--guardian-only` を付けるとGuardianのみ削除します（更新後のアンインストーラを使用）。
+
+### 配置先と状態確認
+
+| 対象 | パス |
+|---|---|
+| 一般ユーザーCLI | /usr/local/bin/pi-status, /usr/local/bin/pi-shell |
+| 管理者CLI | /usr/local/sbin/pi-status-refresh, /usr/local/sbin/pi-shell-uninstall |
+| 描画・バージョン | /usr/local/share/pi-status/ |
+| systemd | /etc/systemd/system/pi-status.service, pi-status.timer |
+| キャッシュ | /run/pi-status/snapshot |
+
+```sh
+pi-status
+pi-shell version
+systemctl status pi-status.timer
+```
+
+バージョン記録はインストール時のrepository/refです。masterのような可変refは厳密なcommit identityではありません。完全SHAで固定することを推奨します。サンプリングを停止するだけなら `sudo systemctl disable --now pi-status.timer` を使用します。
+
+SSH対話ログイン時にダッシュボードを1回、各プロンプトでキャッシュの状態を表示します。フォント設定はauto（不明時ASCII）が標準です。
 
 PAN UP means a bnep port is attached to btnap0, READY means bridge exists without a detected peer; this is not an end-to-end reachability test. Wi-Fi/AP uses wlan0 and the existing Pi-Zero2W-Recovery profile. WAN uses the NetworkManager cached connectivity result (UNKNOWN if unavailable; not an active internet test). Tailscale status requires tailscale and Python 3; UP is local online state, not peer reachability. Power HISTORY indicates historical throttle/undervoltage flags; ALERT indicates a current flag. Missing tools and readings are UNKNOWN. Cache older than 90 seconds is STALE and all values are discarded. Cache is local, world-readable, and contains no SSIDs, IPs, or secrets. The sample interval is 30 seconds after each completed collection.
 

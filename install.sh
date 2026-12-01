@@ -11,10 +11,13 @@ DRY_RUN=0
 OFFLINE_TEST=0
 DEMO=0
 SHELL_DASHBOARD=0
+SHELL_ONLY=0
+UNINSTALL=0
 
 usage() {
   cat <<USAGE
 Usage: sudo sh install.sh --role pi|host [--profile NAME] [--ref COMMIT_OR_TAG] [--no-install-deps] [--shell-dashboard] [--dry-run|--offline-test|--demo]
+       sudo sh install.sh --shell-only [--ref COMMIT_OR_TAG] [--dry-run|--offline-test|--uninstall]
 Examples (after publishing the repository):
   curl -fsSL https://raw.githubusercontent.com/yohi/Pi/master/install.sh | sudo sh -s -- --role pi
   curl -fsSL https://raw.githubusercontent.com/yohi/Pi/master/install.sh | sudo sh -s -- --role host
@@ -33,11 +36,19 @@ while [ "$#" -gt 0 ]; do
     --offline-test) OFFLINE_TEST=1; shift ;;
     --demo) DEMO=1; shift ;;
     --shell-dashboard) SHELL_DASHBOARD=1; shift ;;
+    --shell-only) SHELL_ONLY=1; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
     --help|-h) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
-[ "$ROLE" = pi ] || [ "$ROLE" = host ] || { echo 'Specify --role pi or --role host' >&2; exit 2; }
+if [ "$SHELL_ONLY" -eq 1 ]; then
+  [ -z "$ROLE" ] && [ -z "$PAN_PROFILE" ] && [ "$SHELL_DASHBOARD" -eq 0 ] && [ "$DEMO" -eq 0 ] || { echo '--shell-only is independent of role/profile/dashboard/demo' >&2; exit 2; }
+  if [ "$UNINSTALL" -eq 1 ] && [ "$((DRY_RUN + OFFLINE_TEST))" -ne 0 ]; then echo '--uninstall cannot be combined with verification modes' >&2; exit 2; fi
+else
+  [ "$UNINSTALL" -eq 0 ] || { echo '--uninstall requires --shell-only' >&2; exit 2; }
+  [ "$ROLE" = pi ] || [ "$ROLE" = host ] || { echo 'Specify --role pi or --role host' >&2; exit 2; }
+fi
 if [ "$SHELL_DASHBOARD" -eq 1 ] && [ "$ROLE" != pi ]; then echo "--shell-dashboard requires --role pi" >&2; exit 2; fi
 if [ "$((DRY_RUN + OFFLINE_TEST + DEMO))" -gt 1 ]; then
   echo 'Choose only one of --dry-run, --offline-test or --demo.' >&2
@@ -50,18 +61,20 @@ if [ "$DEMO" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
 fi
 printf '%s' "$REPOSITORY" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo 'Invalid PG_REPO' >&2; exit 1; }
 printf '%s' "$INSTALL_REF" | grep -Eq '^[A-Za-z0-9_.-]+$' || { echo 'Invalid PG_REF/--ref' >&2; exit 1; }
+if [ "$SHELL_ONLY" -eq 0 ]; then
 if [ -z "$PAN_PROFILE" ]; then
   if [ "$ROLE" = pi ]; then PAN_PROFILE=pi-bt-pan; else PAN_PROFILE=pi-zero2w-pan; fi
 fi
 [ -n "$PAN_PROFILE" ] || { echo 'Empty PAN profile name' >&2; exit 1; }
 [ "$(printf '%s' "$PAN_PROFILE" | tr -d '\r\n')" = "$PAN_PROFILE" ] || { echo 'PAN profile must be one line' >&2; exit 1; }
+fi
 # Offline modes must work in an ordinary Docker container: no BlueZ, NM, systemd,
 # D-Bus, fzf, or hardware is required. Only immutable tooling checks are allowed.
 for req in curl sha256sum bash; do
   command -v "$req" >/dev/null 2>&1 || { echo "Missing required command: $req" >&2; exit 1; }
 done
 
-if [ "$DRY_RUN" -eq 0 ] && [ "$OFFLINE_TEST" -eq 0 ] && [ "$DEMO" -eq 0 ]; then
+if [ "$SHELL_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ] && [ "$OFFLINE_TEST" -eq 0 ] && [ "$DEMO" -eq 0 ]; then
   # Fail closed *before* apt, file installation, or network configuration.
   # Merely having /usr/bin/systemctl in a container is not sufficient.
   for req in nmcli bluetoothctl systemctl; do
@@ -90,10 +103,63 @@ mkdir -p "$STAGE/bin" "$STAGE/systemd" "$STAGE/tests" "$STAGE/shell"
 BASE="https://raw.githubusercontent.com/$REPOSITORY/$INSTALL_REF"
 fetch() { curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 --proto '=https' --tlsv1.2 "$BASE/$1" -o "$STAGE/$1"; }
 fetch MANIFEST.sha256
+# Shell-only verifies precisely the requested paths from the existing manifest.
+# It neither downloads Guardian payloads nor calls its installation path.
+SHELL_FILES='bin/pi-status bin/pi-status-refresh bin/pi-shell shell/dashboard.sh shell/prompt.bash shell/prompt.zsh tests/test_status.sh systemd/pi-status.service systemd/pi-status.timer uninstall.sh'
+install_shell() {
+  install -d -m 755 /usr/local/share/pi-status
+  install -m 755 "$STAGE/bin/pi-status" /usr/local/bin/pi-status
+  install -m 755 "$STAGE/bin/pi-shell" /usr/local/bin/pi-shell
+  install -m 755 "$STAGE/bin/pi-status-refresh" /usr/local/sbin/pi-status-refresh
+  install -m 755 "$STAGE/uninstall.sh" /usr/local/sbin/pi-shell-uninstall
+  for file in "$STAGE"/shell/*; do
+    install -m 644 "$file" "/usr/local/share/pi-status/$(basename "$file")"
+  done
+  for file in "$STAGE"/systemd/pi-status.*; do
+    install -m 644 "$file" "/etc/systemd/system/$(basename "$file")"
+  done
+  printf 'repository=%s\nref=%s\n' "$REPOSITORY" "$INSTALL_REF" > "$STAGE/version"
+  install -m 644 "$STAGE/version" /usr/local/share/pi-status/version
+  systemctl daemon-reload
+  systemctl enable --now pi-status.timer
+  echo 'Shell dashboard installed. As your normal user run: pi-shell enable [bash|zsh]'
+}
+if [ "$SHELL_ONLY" -eq 1 ]; then
+  if [ "$UNINSTALL" -eq 1 ]; then SHELL_FILES=uninstall.sh; fi
+  : > "$STAGE/selected.sha256"
+  for file in $SHELL_FILES; do
+    # Require exactly one well-formed manifest record for every selected file.
+    awk -v p="$file" '$2==p {n++; if(NF==2 && length($1)==64 && $1 ~ /^[0-9a-f]+$/) {print $1 "  " p; ok++}} END {if(n!=1 || ok!=1) exit 1}' "$STAGE/MANIFEST.sha256" >> "$STAGE/selected.sha256" || { echo "Missing or ambiguous manifest entry: $file" >&2; exit 1; }
+    fetch "$file"
+  done
+  (cd "$STAGE" && sha256sum --status --check selected.sha256) || { echo 'Manifest verification failed; no files installed.' >&2; exit 1; }
+  sh -n "$STAGE/uninstall.sh"
+  if [ "$UNINSTALL" -eq 1 ]; then
+    sh "$STAGE/uninstall.sh" --shell-only
+    exit 0
+  fi
+  for file in bin/pi-status bin/pi-status-refresh bin/pi-shell shell/dashboard.sh shell/prompt.bash tests/test_status.sh; do
+    bash -n "$STAGE/$file"
+  done
+  if command -v zsh >/dev/null 2>&1; then zsh -n "$STAGE/shell/prompt.zsh"; fi
+  if [ "$OFFLINE_TEST" -eq 1 ]; then
+    bash "$STAGE/tests/test_status.sh"
+    echo 'OFFLINE TEST PASS: shell-only verified; no system changes.'
+    exit 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then echo 'DRY RUN PASS: shell-only verified; no system changes.'; exit 0; fi
+  if ! command -v systemctl >/dev/null 2>&1 || ! systemctl show-environment >/dev/null 2>&1; then
+    echo 'systemd system manager is not running. No installation or service changes were made.' >&2
+    exit 1
+  fi
+  install_shell
+  exit 0
+fi
 for file in \
   bin/pi-panctl \
   bin/pi-status \
   bin/pi-status-refresh \
+  bin/pi-shell \
   shell/dashboard.sh \
   shell/prompt.bash \
   shell/prompt.zsh \
@@ -112,7 +178,7 @@ done
 bash -n "$STAGE/bin/pi-panctl" || { echo 'Invalid application script; no files installed.' >&2; exit 1; }
 sh -n "$STAGE/uninstall.sh" || { echo 'Invalid uninstaller; no files installed.' >&2; exit 1; }
 bash -n "$STAGE/tests/test_guardian.sh" || { echo 'Invalid mock test; no files installed.' >&2; exit 1; }
-for script in bin/pi-status bin/pi-status-refresh shell/dashboard.sh shell/prompt.bash tests/test_status.sh; do
+for script in bin/pi-status bin/pi-status-refresh bin/pi-shell shell/dashboard.sh shell/prompt.bash tests/test_status.sh; do
   bash -n "$STAGE/$script" || exit 1
 done
 if [ "$OFFLINE_TEST" -eq 1 ]; then
@@ -177,18 +243,7 @@ else
 fi
 
 if [ "$SHELL_DASHBOARD" -eq 1 ]; then
-  install -d -m 755 /usr/local/share/pi-status
-  install -m 755 "$STAGE/bin/pi-status" /usr/local/bin/pi-status
-  install -m 755 "$STAGE/bin/pi-status-refresh" /usr/local/sbin/pi-status-refresh
-  for file in "$STAGE"/shell/*; do
-    install -m 644 "$file" "/usr/local/share/pi-status/$(basename "$file")"
-  done
-  for file in "$STAGE"/systemd/pi-status.*; do
-    install -m 644 "$file" "/etc/systemd/system/$(basename "$file")"
-  done
-  systemctl daemon-reload
-  systemctl enable --now pi-status.timer
-  echo 'Opt in per user: source /usr/local/share/pi-status/prompt.bash (or prompt.zsh)'
+  install_shell
 fi
 
 # No automatic AP activation at install time. Existing Wi-Fi and legacy recovery services are untouched.

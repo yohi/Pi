@@ -15,10 +15,11 @@ for ((i=0; i<${#args[@]}; i++)); do
 done
 [[ -n "$url" && -n "$dest" ]] || exit 2
 path="${url#*\/master\/}"
+printf '%s\n' "$path" >> "$MOCK_FETCH_LOG"
 cp "$MOCK_SOURCE/$path" "$dest"
 # curl -o creates a non-executable file even when the repository blob is executable.
 chmod 0644 "$dest"
-if [[ "${MOCK_TAMPER:-0}" == 1 && "$path" == 'bin/pi-panctl' ]]; then
+if [[ "${MOCK_TAMPER:-0}" == 1 && "$path" == 'bin/pi-panctl' ]] || [[ "${MOCK_TAMPER_SHELL:-0}" == 1 && "$path" == 'bin/pi-shell' ]]; then
   printf '# attacker modified content\n' >> "$dest"
 fi
 SH
@@ -41,7 +42,7 @@ exit 9
 SH
 chmod +x "$tmp/stubs/"*
 export PATH="$tmp/stubs:$PATH" MOCK_SOURCE="$root"
-export MOCK_SERVICE_LOG="$tmp/services.log" MOCK_APT_LOG="$tmp/apt.log"
+export MOCK_SERVICE_LOG="$tmp/services.log" MOCK_APT_LOG="$tmp/apt.log" MOCK_FETCH_LOG="$tmp/fetch.log"
 : > "$MOCK_SERVICE_LOG"
 : > "$MOCK_APT_LOG"
 output="$(sh "$root/install.sh" --role pi --dry-run 2>&1)"
@@ -120,3 +121,58 @@ if sh "$root/install.sh" --role pi --demo > "$tmp/no-tty.out" 2>&1; then
 fi
 grep -q 'Demo requires an interactive TTY' "$tmp/no-tty.out"
 echo 'PASS noninteractive demo rejected safely'
+
+# Shell-only dry-run does not fetch Guardian code or call service/package tools.
+: > "$MOCK_FETCH_LOG"; : > "$MOCK_SERVICE_LOG"; : > "$MOCK_APT_LOG"
+sh "$root/install.sh" --shell-only --dry-run | grep -q 'DRY RUN PASS'
+! grep -E 'pi-panctl|pi-pan-guardian|test_guardian' "$MOCK_FETCH_LOG"
+[[ ! -s "$MOCK_SERVICE_LOG" && ! -s "$MOCK_APT_LOG" ]]
+sh "$root/install.sh" --shell-only --offline-test | grep -q 'OFFLINE TEST PASS'
+if MOCK_TAMPER_SHELL=1 sh "$root/install.sh" --shell-only --dry-run >/dev/null 2>&1; then echo 'FAIL tampered shell accepted'; exit 1; fi
+for bad in '--shell-only --role pi' '--shell-only --profile foo' '--shell-only --shell-dashboard' '--shell-only --demo' '--shell-only --uninstall --dry-run' '--role pi --uninstall'; do
+    # Intentional word splitting: fixed test inputs.
+    if sh "$root/install.sh" $bad >/dev/null 2>&1; then echo "FAIL accepted $bad"; exit 1; fi
+done
+if sh "$root/install.sh" --shell-only > "$tmp/shell-no-systemd" 2>&1; then echo 'FAIL shell install without systemd'; exit 1; fi
+grep -q 'systemd system manager is not running' "$tmp/shell-no-systemd"
+# Simulated install: every filesystem placement and service command is mocked.
+# No actual system files, network services or packages are modified.
+cat > "$tmp/stubs/install" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$MOCK_INSTALL_LOG"
+SH
+cat > "$tmp/stubs/systemctl" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$MOCK_SERVICE_LOG"
+case "$1" in show-environment|daemon-reload|enable|disable|stop) exit 0;; *) exit 99;; esac
+SH
+chmod +x "$tmp/stubs/install" "$tmp/stubs/systemctl"
+export MOCK_INSTALL_LOG="$tmp/install.log"
+: > "$MOCK_INSTALL_LOG"; : > "$MOCK_SERVICE_LOG"; : > "$MOCK_FETCH_LOG"
+sh "$root/install.sh" --shell-only
+sh "$root/install.sh" --shell-only
+grep -Fq '/usr/local/bin/pi-shell' "$MOCK_INSTALL_LOG"
+grep -Fq '/usr/local/share/pi-status/version' "$MOCK_INSTALL_LOG"
+grep -Fxq 'enable --now pi-status.timer' "$MOCK_SERVICE_LOG"
+! grep -E 'pi-panctl|pi-pan-guardian|nmcli|bluetoothctl' "$MOCK_INSTALL_LOG" "$MOCK_SERVICE_LOG" "$MOCK_FETCH_LOG"
+[[ ! -s "$MOCK_APT_LOG" ]]
+# Mock removal commands, while the real stage cleanup still works.
+cat > "$tmp/stubs/rm" <<'SH'
+#!/bin/sh
+case "$*" in
+  *'/etc/'*|*'/usr/local/'*|*'/run/pi-status/'*) printf '%s\n' "$*" >> "$MOCK_REMOVE_LOG";;
+  *) exec /bin/rm "$@";;
+esac
+SH
+cat > "$tmp/stubs/rmdir" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$MOCK_REMOVE_LOG"
+SH
+chmod +x "$tmp/stubs/rm" "$tmp/stubs/rmdir"
+export MOCK_REMOVE_LOG="$tmp/remove.log"
+: > "$MOCK_REMOVE_LOG"; : > "$MOCK_SERVICE_LOG"; : > "$MOCK_FETCH_LOG"
+sh "$root/install.sh" --shell-only --uninstall
+grep -Fq '/usr/local/bin/pi-shell' "$MOCK_REMOVE_LOG"
+! grep -E 'pi-panctl|pi-pan-guardian|nmcli|bluetoothctl' "$MOCK_REMOVE_LOG" "$MOCK_SERVICE_LOG" "$MOCK_FETCH_LOG"
+[[ ! -s "$MOCK_APT_LOG" ]]
+echo 'PASS shell-only verify, install/update and uninstall boundaries (mocked)'
