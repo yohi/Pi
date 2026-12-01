@@ -30,7 +30,7 @@ for shell in bash zsh; do
         cmd='zsh -i'
     fi
     out=$(printf 'pi-font status\npi-font nerd\npi-status\npi-font ascii\npi-font auto\nfalse\nexit 0\n' | timeout 15s script -qec "$cmd" /dev/null)
-    [[ "$out" == *'Raspberry Pi status'* && "$out" == *'PAN'* && "$out" == *'WIFI'* && "$out" == *'EXIT 1'* && "$out" == *'Effective: nerd'* && "$out" == *'Effective: ascii'* && "$out" == *$'\uF1EB'* ]] || { printf '%s\n' "$out" >&2; exit 1; }
+    [[ "$out" == *'Raspberry Pi status'* && "$out" == *'PAN'* && "$out" == *'WIFI'* && "$out" == *'EXIT 1'* && "$out" == *'Effective: nerd'* && "$out" == *'Effective: ascii'* && "$out" == *$'\uF1EB'* && "$out" == *$'\uF293'* && "$out" == *$'\uF315'* && "$out" == *$'\uF2C9'* && "$out" == *$'\u276F'* && "$out" == *'Up 2d14h32m'* ]] || { printf '%s\n' "$out" >&2; exit 1; }
     printf 'PASS %s interactive prompt and login dashboard\n' "$shell"
 done
 echo 'PASS Docker synthetic scenarios and shell startup'

@@ -133,3 +133,147 @@ pg_dashboard() {
     printf 'NETWORK  PAN Guardian %s\n' "$pg_guardian"
     printf 'Power HISTORY = past undervoltage/throttling; WAN = cached NM connectivity.\n'
 }
+
+
+# Common segmented prompt renderer; only shell builtins.
+pg_color() {
+    local tone=$1 value=$2 index basic
+    case "$tone" in
+        good) index=118; basic=2;; bad) index=203; basic=1;;
+        warn) index=221; basic=3;; muted) index=245; basic=7;;
+        host) index=205; basic=5;; memory|path) index=141; basic=5;;
+        info) index=81; basic=6;; *) index=252; basic=7;;
+    esac
+    if [ "$pg_mode" = zsh ]; then value=${value//%/%%}; fi
+    pg_piece=$value
+    [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ] || return 0
+    case "${TERM:-}" in
+        *256color*|*direct*) ;;
+        *) index=$basic;;
+    esac
+    case "$pg_mode" in
+        bash) pg_piece='\[\e[38;5;'"$index"'m\]'"$value"'\[\e[0m\]';;
+        zsh) pg_piece='%F{'"$index"'}'"$value"'%f';;
+        tty) printf -v pg_piece '\033[38;5;%sm%s\033[0m' "$index" "$value";;
+    esac
+}
+pg_state_tone() {
+    case "$1" in
+        UP|OK|ACTIVE) pg_tone=good;;
+        DOWN|ALERT|INACTIVE) pg_tone=bad;;
+        READY|AP|ON|CONNECTING|HISTORY|LIMITED|PORTAL|STALE) pg_tone=warn;;
+        OFF|UNKNOWN) pg_tone=muted;;
+        *) pg_tone=info;;
+    esac
+}
+pg_width() {
+    pg_cols=${COLUMNS:-80}
+    case "$pg_cols" in ''|*[!0-9]*|0*) pg_cols=80;; esac
+    if [ ${#pg_cols} -gt 4 ]; then pg_cols=80; fi
+    if [ "$pg_cols" -gt 1 ]; then pg_cols=$((pg_cols-1)); fi
+}
+pg_begin() { pg_row=''; pg_used=0; }
+pg_add() {
+    local tone=$1 glyph=$2 value=$3 length gap=0
+    length=${#value}
+    # Conservative width estimate for private-use Nerd glyphs.
+    if [ "$pg_font_effective" = nerd ] && [ -n "$glyph" ]; then
+        value="$glyph $value"; length=$((length+3))
+    fi
+    if [ "$pg_used" -gt 0 ]; then
+        gap=2
+        if [ $((pg_used+gap+length)) -gt "$pg_cols" ]; then
+            pg_row="$pg_row"$'\n'; pg_used=0; gap=0
+        fi
+    fi
+    if [ "$gap" -ne 0 ]; then pg_row="$pg_row  "; fi
+    pg_color "$tone" "$value"
+    pg_row="$pg_row$pg_piece"
+    pg_used=$((pg_used+gap+length))
+}
+# Keep dynamic identity literal in both prompt languages.
+pg_safe_identity() {
+    pg_safe=$1
+    pg_safe=${pg_safe//[^a-zA-Z0-9_.~@\/-]/?}
+    if [ ${#pg_safe} -gt "$2" ]; then
+        if [ "$2" -gt 3 ]; then pg_safe="...${pg_safe: -$(( $2-3 ))}"
+        else pg_safe=${pg_safe:0:$2}; fi
+    fi
+}
+pg_prompt_lines() {
+    local previous=$1 who host directory wifi temp ram disk clock sign budget
+    pg_font_resolve
+    pg_width
+    budget=$((pg_cols-8)); [ "$budget" -ge 4 ] || budget=4
+    [ "$budget" -le 32 ] || budget=32
+    who=${USER:-${LOGNAME:-user}}
+    host=${HOSTNAME:-${HOST:-pi}}; host=${host%%.*}
+    pg_safe_identity "$host" "$budget"; host=$pg_safe
+    pg_safe_identity "$who" "$budget"; who=$pg_safe
+    directory=$PWD
+    if [ -n "${HOME:-}" ]; then
+        case "$directory" in "$HOME") directory='~';; "$HOME"/*) directory="~${directory#"$HOME"}";; esac
+    fi
+    pg_safe_identity "$directory" "$budget"; directory=$pg_safe
+    pg_begin
+    if [ "$pg_font_effective" = ascii ]; then host="[Pi] $host"; fi
+    pg_add host $'\uF315' "$host"
+    pg_state_tone "$pg_pan"; pg_add "$pg_tone" $'\uF293' "PAN $pg_pan"
+    wifi="WiFi $pg_wifi"
+    if [ "$pg_wifi" = UP ] && [ "$pg_signal" != UNKNOWN ]; then wifi="WiFi $pg_signal""dBm"; fi
+    pg_state_tone "$pg_wifi"; pg_add "$pg_tone" $'\uF1EB' "$wifi"
+    pg_state_tone "$pg_wan"; pg_add "$pg_tone" $'\uF0AC' "WAN $pg_wan"
+    pg_state_tone "$pg_ts"; pg_add "$pg_tone" $'\uF023' "TS $pg_ts"
+    pg_state_tone "$pg_ap"; pg_add "$pg_tone" $'\uF09E' "AP $pg_ap"
+    if [ "$pg_fresh" != OK ]; then pg_state_tone "$pg_fresh"; pg_add "$pg_tone" '' "[$pg_fresh]"; fi
+    pg_net=$pg_row
+    pg_begin
+    temp="Temp $pg_temp"; if [ "$pg_temp" != UNKNOWN ]; then
+        if [ "$pg_font_effective" = nerd ]; then temp="$temp"$'\u00B0''C'; else temp="$temp C"; fi
+    fi
+    ram="RAM $pg_memory"; [ "$pg_memory" = UNKNOWN ] || ram="$ram""MiB"
+    disk="Disk $pg_disk"; [ "$pg_disk" = UNKNOWN ] || disk="$disk%"
+    pg_tone=warn
+    case "$pg_temp" in
+        UNKNOWN) pg_tone=muted;;
+        [0-9][0-9][0-9].*|[89][0-9].*) pg_tone=bad;;
+    esac
+    pg_add "$pg_tone" $'\uF2C9' "$temp"
+    pg_add memory $'\uF2DB' "$ram"
+    pg_state_tone "$pg_power"; pg_add "$pg_tone" $'\uF0E7' "Power $pg_power"
+    pg_add info $'\uF0A0' "$disk"
+    pg_add muted $'\uF017' "Up $pg_uptime"
+    pg_sys=$pg_row
+    pg_begin
+    pg_add info $'\uF007' "$who"
+    pg_add path $'\uF07C' "$directory"
+    clock=--:--:--
+    if [ -n "${BASH_VERSION:-}" ]; then
+        printf -v clock '%(%H:%M:%S)T' -1
+    elif [ -n "${ZSH_VERSION:-}" ]; then
+        if zmodload zsh/datetime 2>/dev/null; then strftime -s clock '%H:%M:%S' "$EPOCHSECONDS"; fi
+    fi
+    local clock_width=8 pad spaces glyph=''
+    if [ "$pg_font_effective" = nerd ]; then glyph=$'\uF017'; clock_width=11; fi
+    pad=$((pg_cols-pg_used-clock_width))
+    if [ "$pad" -ge 2 ]; then
+        printf -v spaces '%*s' "$pad" ''
+        if [ -n "$glyph" ]; then clock="$glyph $clock"; fi
+        pg_color muted "$clock"; pg_row="$pg_row$spaces$pg_piece"
+    else
+        pg_add muted "$glyph" "$clock"
+    fi
+    pg_context=$pg_row
+    sign='$'
+    if [ "$pg_font_effective" = nerd ]; then sign=$'\u276F'; fi
+    if [ "${EUID:-1}" -eq 0 ]; then sign='#'; fi
+    # Bash promptvars could expand a literal dollar marker; escape it.
+    if [ "$sign" = '$' ] && [ "$pg_mode" = bash ]; then sign='\$'; fi
+    if [ "$previous" -ne 0 ]; then
+        pg_color bad "EXIT $previous $sign"
+    else
+        pg_color good "$sign"
+    fi
+    pg_input="$pg_piece "
+    pg_prompt="$pg_net"$'\n'"$pg_sys"$'\n'"$pg_context"$'\n'"$pg_input"
+}

@@ -67,3 +67,38 @@ if command -v zsh >/dev/null; then
     ' _ "$root/shell/dashboard.sh"
 fi
 echo 'PASS font default, hint, fallback, overrides, glyphs and shell switching'
+
+# Shared prompt layout: actual segments, glyphs, colors, failure and width.
+(
+    export LC_ALL=C.UTF-8 TERM=xterm-256color PI_STATUS_FONT=nerd
+    unset NO_COLOR
+    COLUMNS=120
+    pg_demo; pg_mode=plain; pg_prompt_lines 0
+    for glyph in F315 F293 F1EB F0AC F023 F09E F2C9 F2DB F0E7 F0A0 F017 F007 F07C; do
+        printf -v glyph_char '%b' "\\u$glyph"
+        [[ $pg_prompt == *"$glyph_char"* ]]
+    done
+    [[ $pg_net == *'WiFi -54dBm'* && $pg_sys == *'Up 2d14h32m'* && $pg_sys == *$'\u00B0C'* ]]
+    [[ $pg_net != *$'\n'* && $pg_sys != *$'\n'* && $pg_context != *$'\n'* ]]
+    pg_prompt_lines 7; [[ $pg_input == *'EXIT 7'* ]]
+    COLUMNS=40; pg_prompt_lines 0
+    [[ $pg_net == *$'\n'* && $pg_sys == *$'\n'* ]]
+    COLUMNS=120; export PI_STATUS_FONT=ascii
+    pg_prompt_lines 0
+    [[ $pg_prompt != *$'\uF315'* && $pg_prompt != *$'\uF293'* && $pg_prompt != *$'\u276F'* ]]
+    [[ $pg_net == *'PAN UP'* && $pg_sys == *'Temp 43.2 C'* ]]
+    for pg_mode in bash zsh; do
+        pg_prompt_lines 9
+        [[ $pg_input == *'EXIT 9'* ]]
+        if [[ $pg_mode == bash ]]; then
+            [[ $pg_input == *'38;5;203m'* && $pg_sys == *'38;5;141m'* ]]
+        else
+            [[ $pg_input == *'%F{203}'* && $pg_sys == *'%F{141}'* && $pg_sys == *'28%%'* ]]
+        fi
+    done
+    pg_safe_identity '$(touch /tmp/pwned)%n' 32
+    [[ $pg_safe != *'$'* && $pg_safe != *'%'* ]]
+    export NO_COLOR=1; pg_mode=bash; pg_prompt_lines 0
+    [[ $pg_prompt != *'\e['* ]]
+)
+echo 'PASS shared prompt layout, glyphs, colors, width and safe identity'

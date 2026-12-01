@@ -7,12 +7,8 @@ autoload -Uz add-zsh-hook
 _pg_zsh_prompt() {
     local previous=$?
     pg_read
-    pg_mode=zsh; pg_lines
-    local net="$pg_net"
-    pg_mode=plain; pg_lines
-    PROMPT="$net"$'\n'"${pg_sys//%/%%}"' | %*'$'\n''%n@%m:%~'
-    (( previous == 0 )) || PROMPT="$PROMPT [EXIT $previous]"
-    PROMPT="$PROMPT"$'\n''%# '
+    pg_mode=zsh; pg_prompt_lines "$previous"
+    PROMPT=$pg_prompt
     return 0
 }
 add-zsh-hook precmd _pg_zsh_prompt

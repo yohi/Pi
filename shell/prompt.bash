@@ -6,10 +6,8 @@ PI_STATUS_BASH_LOADED=1
 _pg_bash_prompt() {
     local previous=$?
     pg_read
-    pg_mode=bash; pg_lines
-    PS1="$pg_net"$'\n'"$pg_sys"' | \t\n\u@\h:\w'
-    if (( previous != 0 )); then PS1="$PS1 [EXIT $previous]"; fi
-    PS1="$PS1"$'\n''\$ '
+    pg_mode=bash; pg_prompt_lines "$previous"
+    PS1=$pg_prompt
     return "$previous"
 }
 # Preserve existing hooks, and capture status before they execute.

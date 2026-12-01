@@ -245,3 +245,15 @@ PI_STATUS_FONT=ascii PI_STATUS_NERD_FONT=1 docker compose run --rm zsh
 ```
 
 Nerd Font glyphs still require the appropriate font in the terminal displaying the session. Docker and CI can verify emitted characters and switching logic, not actual glyph rendering.
+
+### Prompt layout
+
+Both shells use the same four-section layout: host and network segments; temperature, RAM, power, disk and uptime; user/path and right-aligned clock; input marker. Nerd mode uses individual glyphs and a chevron; ASCII uses textual labels and a dollar sign. Root uses a hash sign. Failed commands show a red input marker and exit code. Segments use state/metric colors and wrap at segment boundaries based on the shell's COLUMNS value. The clock moves to another line if there is insufficient space. NO_COLOR disables prompt colors. Names/paths are sanitized for prompt safety and long values are shortened. The renderer uses shell builtins only, without a per-prompt subprocess or terminal cursor-position probe. Glyph width is estimated conservatively; actual display depends on terminal/font settings. Very narrow terminals may still wrap individual segments. `pi-status` remains the detailed CLI summary, with the existing textual status format.
+
+After updating the checkout, rebuild the preview image before comparing the new layout:
+
+```sh
+docker compose build
+PI_STATUS_FONT=nerd docker compose run --rm zsh
+PI_STATUS_FONT=ascii docker compose run --rm bash
+```
