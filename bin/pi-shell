@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Per-user prompt opt-in. Never run with sudo and never source user rc files.
+set -eu
+usage() { echo 'Usage: pi-shell enable|disable|status [bash|zsh] | version' >&2; exit 2; }
+version() {
+    if [[ -r /usr/local/share/pi-status/version ]]; then
+        cat /usr/local/share/pi-status/version
+    else
+        echo 'version=UNKNOWN (not recorded)'
+    fi
+}
+[[ $# -ge 1 && $# -le 2 ]] || usage
+action=$1
+case "$action" in
+    version) [[ $# == 1 ]] || usage; version; exit 0;;
+    enable|disable|status) ;;
+    *) usage;;
+esac
+if [[ "$action" != status && $EUID == 0 ]]; then echo 'Run pi-shell enable/disable as the target normal user, not sudo.' >&2; exit 1; fi
+if [[ $# == 2 ]]; then
+    shell=$2
+else
+    login=$(getent passwd "$EUID") || { echo 'Cannot determine login shell; specify bash or zsh.' >&2; exit 1; }
+    shell=${login##*/}
+fi
+case "$shell" in
+    bash) dir=${HOME:-}; name=.bashrc;;
+    zsh) dir=${ZDOTDIR:-${HOME:-}}; name=.zshrc;;
+    *) usage;;
+esac
+[[ $dir == /* && -d $dir && -O $dir ]] || { echo 'RC directory must be an existing directory owned by the current user.' >&2; exit 1; }
+rc="$dir/$name"
+prompt="/usr/local/share/pi-status/prompt.$shell"
+line="[ ! -r $prompt ] || . $prompt # pi-shell managed"
+if [[ -L $rc || ( -e $rc && ( ! -f $rc || ! -O $rc ) ) ]]; then
+    echo "Refusing symlink, nonregular or non-owned rc: $rc" >&2
+    exit 1
+fi
+state=disabled
+if [[ -f $rc ]]; then
+    if grep -Fxq -- "$line" "$rc"; then state=enabled
+    elif grep -Fq -- "$prompt" "$rc"; then state=manual
+    fi
+fi
+if [[ $action == status ]]; then
+    printf 'shell=%s\nrc=%s\nstate=%s\n' "$shell" "$rc" "$state"
+    if [[ -r $prompt ]]; then echo 'prompt_files=installed'; else echo 'prompt_files=missing'; fi
+    version
+    exit 0
+fi
+case "$action:$state" in
+    enable:enabled|disable:disabled) echo "Already $state: $rc"; exit 0;;
+    enable:manual|disable:manual) echo "Manual source entry detected; edit it yourself: $rc" >&2; exit 1;;
+esac
+# Replace atomically in the same directory, preserving existing permissions.
+# Check for concurrent changes before replacing; do not edit rc concurrently.
+before=absent
+if [[ -f $rc ]]; then before=$(stat -c '%d:%i:%s:%y:%z' -- "$rc"); fi
+umask 077
+tmp=$(mktemp "$dir/.pi-shell.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+if [[ $action == enable ]]; then
+    if [[ -f $rc ]]; then
+        cat -- "$rc" > "$tmp"
+        if [[ -s $rc && -n $(tail -c 1 -- "$rc") ]]; then printf '\n' >> "$tmp"; fi
+    fi
+    printf '%s\n' "$line" >> "$tmp"
+else
+    awk -v managed="$line" '$0 != managed' "$rc" > "$tmp"
+fi
+after=absent
+if [[ -L $rc || ( -e $rc && ( ! -f $rc || ! -O $rc ) ) ]]; then echo 'RC changed; refusing replacement.' >&2; exit 1; fi
+if [[ -f $rc ]]; then after=$(stat -c '%d:%i:%s:%y:%z' -- "$rc"); chmod --reference="$rc" "$tmp"; fi
+[[ $before == "$after" ]] || { echo 'RC changed concurrently; retry.' >&2; exit 1; }
+mv -fT -- "$tmp" "$rc"
+echo "Updated $rc. Start a fresh $shell session to apply."

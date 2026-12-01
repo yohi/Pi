@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!bin/
+!bin/pi-status
+!bin/pi-panctl
+!shell/
+!shell/**
+!tests/
+!tests/test_status.sh
+!docker/
+!docker/**

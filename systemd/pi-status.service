@@ -1,0 +1,13 @@
+[Unit]
+Description=Read-only Raspberry Pi shell status snapshot
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pi-status-refresh
+RuntimeDirectory=pi-status
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=25s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

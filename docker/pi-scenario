@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Fixtures are parsed as data by the real renderer, never sourced.
+set -eu
+umask 077
+dir=/tmp/pi-demo
+mkdir -p "$dir"
+exec 9>"$dir/lock"
+flock -x 9
+case "${1:-}" in
+    --list)
+        printf '%s\n' normal wifi-down recovery-ap undervoltage stale unknown
+        exit 0 ;;
+    --refresh)
+        [[ -r "$dir/scenario" ]] || exit 1
+        read -r scenario < "$dir/scenario" ;;
+    *) scenario="${1:-}" ;;
+esac
+case "$scenario" in
+    normal|wifi-down|recovery-ap|undervoltage|stale|unknown) ;;
+    *) echo 'Usage: pi-scenario normal|wifi-down|recovery-ap|undervoltage|stale|unknown|--list' >&2; exit 2 ;;
+esac
+if [[ "$scenario" == unknown ]]; then
+    rm -f "$dir/snapshot"
+else
+    now=$(date +%s)
+    fixture=$scenario
+    if [[ "$scenario" == stale ]]; then
+        now=$((now-120))
+        fixture=normal
+    fi
+    tmp=$(mktemp "$dir/.snapshot.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    { printf 'epoch=%s\n' "$now"; cat "/opt/pi/docker/fixtures/$fixture.env"; } > "$tmp"
+    mv -fT "$tmp" "$dir/snapshot"
+fi
+printf '%s\n' "$scenario" > "$dir/scenario"
+printf 'Scenario: %s (synthetic)\n' "$scenario"
