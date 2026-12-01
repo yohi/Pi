@@ -1,0 +1,27 @@
+x-preview: &preview
+  image: pi-shell-preview:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+  hostname: pi-preview
+  network_mode: none
+  read_only: true
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec,mode=1777
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  init: true
+  stdin_open: true
+  tty: true
+  environment:
+    PI_SCENARIO: ${PI_SCENARIO:-normal}
+    PI_STATUS_FONT: ${PI_STATUS_FONT:-ascii}
+services:
+  bash:
+    <<: *preview
+    command: ["bash"]
+  zsh:
+    <<: *preview
+    command: ["zsh"]

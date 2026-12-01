@@ -1,0 +1,3 @@
+# Preview container only; no host rc files are mounted or modified.
+source /opt/pi/shell/prompt.bash
+pi-tui() { bash /opt/pi/bin/pi-panctl demo pi; }

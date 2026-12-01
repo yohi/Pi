@@ -29,3 +29,15 @@ jobs:
           sudo bash tests/test_installer_dryrun.sh
       - name: Manifest consistency
         run: sha256sum -c MANIFEST.sha256
+  docker-preview:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+      - name: Build Debian preview image
+        run: docker compose build bash
+      - name: Run synthetic and interactive shell smoke tests
+        run: docker compose run --rm -T bash test

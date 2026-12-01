@@ -180,3 +180,40 @@ bash tests/test_status.sh
 ```
 
 Real Pi power, Bluetooth, wireless and service observations still require hardware validation. Noninteractive SSH, SCP and SFTP do not get dashboard output. The demo uses fixed synthetic values.
+
+### Docker Compose: interactive shell preview
+
+The preview image uses Debian 13 (Trixie), not Raspberry Pi OS. It runs as the unprivileged `pi` user, with a read-only root filesystem, temporary cache, no runtime network, no devices, no host mounts and no systemd. Image build needs network access to fetch the base image/packages. No host or Pi configuration is changed. All status values and the SSH marker are synthetic; the real Bash/Zsh prompt and renderer are used.
+
+```sh
+docker compose build
+docker compose run --rm bash
+docker compose run --rm zsh
+PI_STATUS_FONT=nerd docker compose run --rm zsh
+PI_SCENARIO=recovery-ap docker compose run --rm bash
+```
+
+Inside the preview, switch scenarios without restarting (the next prompt reflects the selected fixture):
+
+```sh
+pi-scenario --list
+pi-scenario wifi-down
+pi-scenario recovery-ap
+pi-scenario undervoltage
+pi-scenario stale
+pi-scenario unknown
+pi-scenario normal
+pi-status
+pi-tui
+```
+
+The fixture refresher updates timestamps every 30 seconds while the shell runs. The `stale` and `unknown` scenarios deliberately remain stale or missing. `pi-tui` opens the existing read-only fzf demo; it does not operate hardware. Nerd Font glyphs require a compatible font in the host terminal.
+
+Noninteractive preview and automated smoke test:
+
+```sh
+docker compose run --rm -T bash status
+docker compose run --rm -T bash test
+```
+
+CI builds the image, checks Compose configuration, and tests both shells using a pseudo-terminal. It does not demonstrate physical Bluetooth/Wi-Fi, firmware power/temperature, real SSH transport, or systemd timers. Actual Pi installation and hardware validation remain separate.
