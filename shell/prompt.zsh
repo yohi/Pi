@@ -3,6 +3,9 @@
 [[ $PI_STATUS_ZSH_LOADED == 1 ]] && return 0
 source "${${(%):-%N}:A:h}/dashboard.sh" || return 0
 PI_STATUS_ZSH_LOADED=1
+pg_identity_init
+# The shared renderer uses explicit nonprinting ANSI spans and literal %%.
+setopt PROMPT_PERCENT
 autoload -Uz add-zsh-hook
 _pg_zsh_prompt() {
     local previous=$?

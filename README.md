@@ -248,7 +248,7 @@ Nerd Font glyphs still require the appropriate font in the terminal displaying t
 
 ### Prompt layout
 
-Both shells use the same four-section layout: host and network segments; temperature, RAM, power, disk and uptime; user/path and right-aligned clock; input marker. Nerd mode uses individual glyphs and a chevron; ASCII uses textual labels and a dollar sign. Root uses a hash sign. Failed commands show a red input marker and exit code. Segments use state/metric colors and wrap at segment boundaries based on the shell's COLUMNS value. The clock moves to another line if there is insufficient space. NO_COLOR disables prompt colors. Names/paths are sanitized for prompt safety and long values are shortened. The renderer uses shell builtins only, without a per-prompt subprocess or terminal cursor-position probe. Glyph width is estimated conservatively; actual display depends on terminal/font settings. Very narrow terminals may still wrap individual segments. `pi-status` remains the detailed CLI summary, with the existing textual status format.
+Both shells use the same four-section layout: host and network segments; temperature, RAM, power, disk and uptime; user/path and right-aligned clock; input marker. Nerd mode uses individual glyphs and a chevron; ASCII uses textual labels and a dollar sign. Root uses a hash sign. Failed commands show a red input marker and exit code. Segments use state/metric colors and wrap at segment boundaries based on the shell's COLUMNS value. The clock moves to another line if there is insufficient space. Layout uses at most 100 columns and reserves three cells to reduce edge clipping; this is a readability cap, not a full-terminal-width alignment. NO_COLOR disables prompt colors. The effective username is resolved once from the OS at shell initialization, not from USER/LOGNAME. Names/paths are sanitized for prompt safety and long values are shortened. The renderer uses shell builtins only, without a per-prompt subprocess or terminal cursor-position probe. Glyph width is estimated conservatively; actual display depends on terminal/font settings. Very narrow terminals may still wrap individual segments. `pi-status` and the interactive login dashboard now share the same status segments and palette, with additional system/network detail.
 
 After updating the checkout, rebuild the preview image before comparing the new layout:
 
@@ -257,3 +257,5 @@ docker compose build
 PI_STATUS_FONT=nerd docker compose run --rm zsh
 PI_STATUS_FONT=ascii docker compose run --rm bash
 ```
+
+The dashboard shares the common per-segment renderer in both font modes. Zsh uses explicitly marked non-printing ANSI color spans and escapes literal percent signs; tests compare fully expanded prompt text and check PTY output for extra percent markers. The Docker preview sets USER/LOGNAME to pi for consistency, but rendering does not trust those environment values.

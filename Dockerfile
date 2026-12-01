@@ -14,7 +14,7 @@ RUN chmod 0755 docker/entrypoint.sh docker/pi-scenario docker/smoke-test.sh \
     && chmod 0755 /usr/local/bin/pi-status \
     && ln -s /opt/pi/docker/pi-scenario /usr/local/bin/pi-scenario
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 TERM=xterm-256color \
-    HOME=/home/pi ZDOTDIR=/opt/pi/docker/zsh \
+    HOME=/home/pi USER=pi LOGNAME=pi ZDOTDIR=/opt/pi/docker/zsh \
     PI_STATUS_CACHE=/tmp/pi-demo/snapshot PI_STATUS_FONT=auto
 USER pi
 WORKDIR /home/pi

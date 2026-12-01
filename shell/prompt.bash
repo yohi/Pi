@@ -3,6 +3,7 @@
 [[ $PI_STATUS_BASH_LOADED == 1 ]] && return 0
 source "$(dirname "${BASH_SOURCE[0]}")/dashboard.sh" || return 0
 PI_STATUS_BASH_LOADED=1
+pg_identity_init
 _pg_bash_prompt() {
     local previous=$?
     pg_read

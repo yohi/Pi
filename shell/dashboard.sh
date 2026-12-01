@@ -44,21 +44,6 @@ pg_demo() {
     pg_temp=43.2 pg_power=OK pg_memory=218/512 pg_swap=0/512 pg_disk=28
     pg_load=0.12/0.08/0.05 pg_uptime=2d14h32m pg_guardian=ACTIVE pg_fresh=DEMO
 }
-pg_style() {
-    local label=$1 value=$2 tone
-    case "$value" in
-        UP|OK|ACTIVE) tone=32;;
-        DOWN|ALERT|INACTIVE) tone=31;;
-        READY|AP|ON|CONNECTING|HISTORY|LIMITED|PORTAL|STALE) tone=33;;
-        *) tone=36;;
-    esac
-    case "$pg_mode" in
-        bash) pg_piece='\[\e['"$tone"'m\]'"$label $value"'\[\e[0m\]';;
-        zsh) case "$tone" in 32) tone=green;; 31) tone=red;; 33) tone=yellow;; *) tone=cyan;; esac; pg_piece='%F{'"$tone"'}'"$label $value"'%f';;
-        tty) printf -v pg_piece '\033[%sm%s %s\033[0m' "$tone" "$label" "$value";;
-        *) pg_piece="$label $value";;
-    esac
-}
 # Font capability is client-side. Never guess from TERM_PROGRAM or SSH alone.
 # A client may explicitly advertise support via PI_STATUS_NERD_FONT=1 (or 0).
 # Resolve using builtins only; no terminal queries, font scans or subprocesses.
@@ -104,40 +89,9 @@ pi-font() {
     case "$pg_font_mode" in auto|nerd|ascii) ;; *) pg_font_mode=INVALID;; esac
     printf 'Mode: %s\nEffective: %s\nReason: %s\n' "$pg_font_mode" "$pg_font_effective" "$pg_font_reason"
 }
-pg_lines() {
-    local label value
-    pg_net='' pg_sys=''
-    for label in PAN WIFI WAN TS AP; do
-        case "$label" in
-            PAN) value=$pg_pan;; WIFI) value=$pg_wifi;; WAN) value=$pg_wan;;
-            TS) value=$pg_ts;; AP) value=$pg_ap;;
-        esac
-        pg_style "$label" "$value"
-        pg_net="$pg_net $pg_piece"
-    done
-    [ "$pg_signal" = UNKNOWN ] || pg_net="$pg_net ($pg_signal dBm)"
-    pg_style Power "$pg_power"
-    pg_sys="Temp $pg_temp C | RAM $pg_memory MiB | $pg_piece | Disk $pg_disk"
-    [ "$pg_disk" = UNKNOWN ] || pg_sys="$pg_sys%"
-    [ "$pg_fresh" = OK ] || pg_net="$pg_net [$pg_fresh]"
-    pg_font_resolve
-    if [ "$pg_font_effective" = nerd ]; then
-        pg_net=$'\uF1EB'"$pg_net"; pg_sys=$'\uF2DB'" $pg_sys"
-    fi
-}
-pg_dashboard() {
-    pg_lines
-    printf '=== Raspberry Pi status [%s] ===\n' "$pg_fresh"
-    printf '%s\n%s\n' "$pg_net" "$pg_sys"
-    printf 'SYSTEM  Load %s | Swap %s MiB | Uptime %s\n' "$pg_load" "$pg_swap" "$pg_uptime"
-    printf 'NETWORK  PAN Guardian %s\n' "$pg_guardian"
-    printf 'Power HISTORY = past undervoltage/throttling; WAN = cached NM connectivity.\n'
-}
-
-
 # Common segmented prompt renderer; only shell builtins.
 pg_color() {
-    local tone=$1 value=$2 index basic
+    local tone=$1 value=$2 index basic sgr
     case "$tone" in
         good) index=118; basic=2;; bad) index=203; basic=1;;
         warn) index=221; basic=3;; muted) index=245; basic=7;;
@@ -148,13 +102,13 @@ pg_color() {
     pg_piece=$value
     [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ] || return 0
     case "${TERM:-}" in
-        *256color*|*direct*) ;;
-        *) index=$basic;;
+        *256color*|*direct*) sgr="38;5;$index";;
+        *) sgr=$((30+basic));;
     esac
     case "$pg_mode" in
-        bash) pg_piece='\[\e[38;5;'"$index"'m\]'"$value"'\[\e[0m\]';;
-        zsh) pg_piece='%F{'"$index"'}'"$value"'%f';;
-        tty) printf -v pg_piece '\033[38;5;%sm%s\033[0m' "$index" "$value";;
+        bash) pg_piece='\[\e['"$sgr"'m\]'"$value"'\[\e[0m\]';;
+        zsh) pg_piece='%{'$'\e['"$sgr"'m%}'"$value"'%{'$'\e[0m''%}';;
+        tty) printf -v pg_piece '\033[%sm%s\033[0m' "$sgr" "$value";;
     esac
 }
 pg_state_tone() {
@@ -170,7 +124,8 @@ pg_width() {
     pg_cols=${COLUMNS:-80}
     case "$pg_cols" in ''|*[!0-9]*|0*) pg_cols=80;; esac
     if [ ${#pg_cols} -gt 4 ]; then pg_cols=80; fi
-    if [ "$pg_cols" -gt 1 ]; then pg_cols=$((pg_cols-1)); fi
+    [ "$pg_cols" -le 100 ] || pg_cols=100
+    if [ "$pg_cols" -gt 3 ]; then pg_cols=$((pg_cols-3)); fi
 }
 pg_begin() { pg_row=''; pg_used=0; }
 pg_add() {
@@ -200,13 +155,16 @@ pg_safe_identity() {
         else pg_safe=${pg_safe:0:$2}; fi
     fi
 }
+pg_identity_init() {
+    pg_identity=$(id -un 2>/dev/null) || pg_identity="uid:${EUID:-unknown}"
+}
 pg_prompt_lines() {
-    local previous=$1 who host directory wifi temp ram disk clock sign budget
+    local previous=$1 who host directory clock sign budget
     pg_font_resolve
     pg_width
     budget=$((pg_cols-8)); [ "$budget" -ge 4 ] || budget=4
     [ "$budget" -le 32 ] || budget=32
-    who=${USER:-${LOGNAME:-user}}
+    who=${pg_identity:-uid-${EUID:-unknown}}
     host=${HOSTNAME:-${HOST:-pi}}; host=${host%%.*}
     pg_safe_identity "$host" "$budget"; host=$pg_safe
     pg_safe_identity "$who" "$budget"; who=$pg_safe
@@ -215,35 +173,7 @@ pg_prompt_lines() {
         case "$directory" in "$HOME") directory='~';; "$HOME"/*) directory="~${directory#"$HOME"}";; esac
     fi
     pg_safe_identity "$directory" "$budget"; directory=$pg_safe
-    pg_begin
-    if [ "$pg_font_effective" = ascii ]; then host="[Pi] $host"; fi
-    pg_add host $'\uF315' "$host"
-    pg_state_tone "$pg_pan"; pg_add "$pg_tone" $'\uF293' "PAN $pg_pan"
-    wifi="WiFi $pg_wifi"
-    if [ "$pg_wifi" = UP ] && [ "$pg_signal" != UNKNOWN ]; then wifi="WiFi $pg_signal""dBm"; fi
-    pg_state_tone "$pg_wifi"; pg_add "$pg_tone" $'\uF1EB' "$wifi"
-    pg_state_tone "$pg_wan"; pg_add "$pg_tone" $'\uF0AC' "WAN $pg_wan"
-    pg_state_tone "$pg_ts"; pg_add "$pg_tone" $'\uF023' "TS $pg_ts"
-    pg_state_tone "$pg_ap"; pg_add "$pg_tone" $'\uF09E' "AP $pg_ap"
-    if [ "$pg_fresh" != OK ]; then pg_state_tone "$pg_fresh"; pg_add "$pg_tone" '' "[$pg_fresh]"; fi
-    pg_net=$pg_row
-    pg_begin
-    temp="Temp $pg_temp"; if [ "$pg_temp" != UNKNOWN ]; then
-        if [ "$pg_font_effective" = nerd ]; then temp="$temp"$'\u00B0''C'; else temp="$temp C"; fi
-    fi
-    ram="RAM $pg_memory"; [ "$pg_memory" = UNKNOWN ] || ram="$ram""MiB"
-    disk="Disk $pg_disk"; [ "$pg_disk" = UNKNOWN ] || disk="$disk%"
-    pg_tone=warn
-    case "$pg_temp" in
-        UNKNOWN) pg_tone=muted;;
-        [0-9][0-9][0-9].*|[89][0-9].*) pg_tone=bad;;
-    esac
-    pg_add "$pg_tone" $'\uF2C9' "$temp"
-    pg_add memory $'\uF2DB' "$ram"
-    pg_state_tone "$pg_power"; pg_add "$pg_tone" $'\uF0E7' "Power $pg_power"
-    pg_add info $'\uF0A0' "$disk"
-    pg_add muted $'\uF017' "Up $pg_uptime"
-    pg_sys=$pg_row
+    pg_status_lines "$host"
     pg_begin
     pg_add info $'\uF007' "$who"
     pg_add path $'\uF07C' "$directory"
@@ -276,4 +206,92 @@ pg_prompt_lines() {
     fi
     pg_input="$pg_piece "
     pg_prompt="$pg_net"$'\n'"$pg_sys"$'\n'"$pg_context"$'\n'"$pg_input"
+}
+
+# The login dashboard and prompt use the same palette, icons and segment layout.
+pg_status_lines() {
+    local host=$1 wifi temp ram disk
+    pg_font_resolve
+    pg_width
+    pg_begin
+    if [ -n "$host" ]; then
+        if [ "$pg_font_effective" = ascii ]; then host="[Pi] $host"; fi
+        pg_add host 
+    pg_state_tone "$pg_pan"; pg_add "$pg_tone" $'\uF293' "PAN $pg_pan"
+    wifi="WiFi $pg_wifi"
+    if [ "$pg_wifi" = UP ] && [ "$pg_signal" != UNKNOWN ]; then wifi="WiFi UP $pg_signal""dBm"; fi
+    pg_state_tone "$pg_wifi"; pg_add "$pg_tone" $'\uF1EB' "$wifi"
+    pg_state_tone "$pg_wan"; pg_add "$pg_tone" $'\uF0AC' "WAN $pg_wan"
+    pg_state_tone "$pg_ts"; pg_add "$pg_tone" $'\uF023' "TS $pg_ts"
+    pg_state_tone "$pg_ap"; pg_add "$pg_tone" $'\uF09E' "AP $pg_ap"
+    if [ "$pg_fresh" != OK ]; then pg_state_tone "$pg_fresh"; pg_add "$pg_tone" '' "[$pg_fresh]"; fi
+    pg_net=$pg_row
+    pg_begin
+    temp="Temp $pg_temp"; if [ "$pg_temp" != UNKNOWN ]; then
+        if [ "$pg_font_effective" = nerd ]; then temp="$temp"$'\u00B0''C'; else temp="$temp C"; fi
+    fi
+    ram="RAM $pg_memory"; [ "$pg_memory" = UNKNOWN ] || ram="$ram""MiB"
+    disk="Disk $pg_disk"; [ "$pg_disk" = UNKNOWN ] || disk="$disk%"
+    pg_tone=warn
+    case "$pg_temp" in
+        UNKNOWN) pg_tone=muted;;
+        [0-9][0-9][0-9].*|[89][0-9].*) pg_tone=bad;;
+    esac
+    pg_add "$pg_tone" $'\uF2C9' "$temp"
+    pg_add memory $'\uF2DB' "$ram"
+    pg_state_tone "$pg_power"; pg_add "$pg_tone" $'\uF0E7' "Power $pg_power"
+    pg_add info $'\uF0A0' "$disk"
+    pg_add muted $'\uF017' "Up $pg_uptime"
+    pg_sys=$pg_row\uF315' "$host"
+    fi
+    pg_state_tone "$pg_pan"; pg_add "$pg_tone" $'\uF293' "PAN $pg_pan"
+    wifi="WiFi $pg_wifi"
+    if [ "$pg_wifi" = UP ] && [ "$pg_signal" != UNKNOWN ]; then wifi="WiFi $pg_signal""dBm"; fi
+    pg_state_tone "$pg_wifi"; pg_add "$pg_tone" $'\uF1EB' "$wifi"
+    pg_state_tone "$pg_wan"; pg_add "$pg_tone" $'\uF0AC' "WAN $pg_wan"
+    pg_state_tone "$pg_ts"; pg_add "$pg_tone" $'\uF023' "TS $pg_ts"
+    pg_state_tone "$pg_ap"; pg_add "$pg_tone" $'\uF09E' "AP $pg_ap"
+    if [ "$pg_fresh" != OK ]; then pg_state_tone "$pg_fresh"; pg_add "$pg_tone" '' "[$pg_fresh]"; fi
+    pg_net=$pg_row
+    pg_begin
+    temp="Temp $pg_temp"; if [ "$pg_temp" != UNKNOWN ]; then
+        if [ "$pg_font_effective" = nerd ]; then temp="$temp"$'\u00B0''C'; else temp="$temp C"; fi
+    fi
+    ram="RAM $pg_memory"; [ "$pg_memory" = UNKNOWN ] || ram="$ram""MiB"
+    disk="Disk $pg_disk"; [ "$pg_disk" = UNKNOWN ] || disk="$disk%"
+    pg_tone=warn
+    case "$pg_temp" in
+        UNKNOWN) pg_tone=muted;;
+        [0-9][0-9][0-9].*|[89][0-9].*) pg_tone=bad;;
+    esac
+    pg_add "$pg_tone" $'\uF2C9' "$temp"
+    pg_add memory $'\uF2DB' "$ram"
+    pg_state_tone "$pg_power"; pg_add "$pg_tone" $'\uF0E7' "Power $pg_power"
+    pg_add info $'\uF0A0' "$disk"
+    pg_add muted $'\uF017' "Up $pg_uptime"
+    pg_sys=$pg_row
+}
+
+pg_lines() { pg_status_lines ''; }
+pg_dashboard() {
+    local host=${HOSTNAME:-${HOST:-pi}}
+    pg_safe_identity "$host" 32; host=$pg_safe
+    pg_font_resolve
+    pg_width
+    pg_begin
+    pg_add host $'\uF315' "Raspberry Pi status [$pg_fresh]"
+    pg_add muted '' "$host"
+    printf '%s\n' "$pg_row"
+    pg_status_lines ''
+    pg_color info 'SYSTEM'; printf '%s\n%s\n' "$pg_piece" "$pg_sys"
+    pg_begin
+    pg_add muted '' "Load $pg_load"
+    pg_add memory '' "Swap $pg_swap MiB"
+    printf '%s\n' "$pg_row"
+    pg_color info 'NETWORK'; printf '%s\n%s\n' "$pg_piece" "$pg_net"
+    pg_begin
+    pg_state_tone "$pg_guardian"
+    pg_add "$pg_tone" '' "PAN Guardian $pg_guardian"
+    printf '%s\n' "$pg_row"
+    if [ "$pg_power" = HISTORY ]; then printf '%s\n' 'Power HISTORY: past undervoltage/throttling'; fi
 }
