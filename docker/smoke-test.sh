@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $(id -u) != 0 ]]
+# Deterministic baseline regardless of caller environment.
+export PI_STATUS_FONT=auto PI_STATUS_NERD_FONT=0
 bash /opt/pi/tests/test_status.sh
 check() {
     pi-scenario "$1" >/dev/null
@@ -27,8 +29,12 @@ for shell in bash zsh; do
     else
         cmd='zsh -i'
     fi
-    out=$(printf 'false\nexit 0\n' | timeout 15s script -qec "$cmd" /dev/null)
-    [[ "$out" == *'Raspberry Pi status'* && "$out" == *'PAN'* && "$out" == *'WIFI'* && "$out" == *'EXIT 1'* ]] || { printf '%s\n' "$out" >&2; exit 1; }
+    out=$(printf 'pi-font status\npi-font nerd\npi-status\npi-font ascii\npi-font auto\nfalse\nexit 0\n' | timeout 15s script -qec "$cmd" /dev/null)
+    [[ "$out" == *'Raspberry Pi status'* && "$out" == *'PAN'* && "$out" == *'WIFI'* && "$out" == *'EXIT 1'* && "$out" == *'Effective: nerd'* && "$out" == *'Effective: ascii'* && "$out" == * || { printf '%s\n' "$out" >&2; exit 1; }
+    printf 'PASS %s interactive prompt and login dashboard\n' "$shell"
+done
+echo 'PASS Docker synthetic scenarios and shell startup'
+\uF1EB'* ]] || { printf '%s\n' "$out" >&2; exit 1; }
     printf 'PASS %s interactive prompt and login dashboard\n' "$shell"
 done
 echo 'PASS Docker synthetic scenarios and shell startup'

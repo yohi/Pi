@@ -169,7 +169,7 @@ Run `pi-status` as a normal user for details. For Bash, add the following guarde
 [ ! -r /usr/local/share/pi-status/prompt.bash ] || . /usr/local/share/pi-status/prompt.bash
 ```
 
-This is an opt-in prompt replacement; no rc file is written by the installer. It shows an SSH dashboard once per interactive shell and cached status at each prompt. Set `PI_STATUS_FONT=nerd` before sourcing for Nerd Font symbols; ASCII is default. Existing custom prompts/hooks may conflict; remove the source line and start a fresh shell to restore the prior prompt. Stop sampling with `sudo systemctl disable --now pi-status.timer`. No network action is triggered by the display.
+This is an opt-in prompt replacement; no rc file is written by the installer. It shows an SSH dashboard once per interactive shell and cached status at each prompt. Font mode defaults to `auto` (safe ASCII fallback). See the font selection section below; `PI_STATUS_FONT=nerd` still works as an explicit override. Existing custom prompts/hooks may conflict; remove the source line and start a fresh shell to restore the prior prompt. Stop sampling with `sudo systemctl disable --now pi-status.timer`. No network action is triggered by the display.
 
 PAN UP means a bnep port is attached to btnap0, READY means bridge exists without a detected peer; this is not an end-to-end reachability test. Wi-Fi/AP uses wlan0 and the existing Pi-Zero2W-Recovery profile. WAN uses the NetworkManager cached connectivity result (UNKNOWN if unavailable; not an active internet test). Tailscale status requires tailscale and Python 3; UP is local online state, not peer reachability. Power HISTORY indicates historical throttle/undervoltage flags; ALERT indicates a current flag. Missing tools and readings are UNKNOWN. Cache older than 90 seconds is STALE and all values are discarded. Cache is local, world-readable, and contains no SSIDs, IPs, or secrets. The sample interval is 30 seconds after each completed collection.
 
@@ -217,3 +217,31 @@ docker compose run --rm -T bash test
 ```
 
 CI builds the image, checks Compose configuration, and tests both shells using a pseudo-terminal. It does not demonstrate physical Bluetooth/Wi-Fi, firmware power/temperature, real SSH transport, or systemd timers. Actual Pi installation and hardware validation remain separate.
+
+### Font selection (Bash and Zsh)
+
+The default is `PI_STATUS_FONT=auto`. A remote shell cannot inspect the font that the SSH client actually uses, so a terminal name (including WezTerm, Kitty and iTerm2) or UTF-8 alone is not proof of Nerd Font support. Auto selects Nerd Font only if the client explicitly advertises `PI_STATUS_NERD_FONT=1`, a UTF-8 locale is advertised, and TERM is not a basic/unknown terminal. `PI_STATUS_NERD_FONT=0`, missing/invalid hints, basic consoles and unknown/non-UTF-8 locales fall back to ASCII. Explicit `nerd` or `ascii` overrides win, including on basic consoles. No terminal escape-sequence probes, remote font scans, network calls, or subprocesses are used for font detection.
+
+After sourcing the prompt, use the shell function (not a separate executable) to switch immediately for the current session and child processes:
+
+```sh
+pi-font status
+pi-font nerd
+pi-font ascii
+pi-font auto
+```
+
+The next prompt and `pi-status` use the selected mode. `pi-font status` reports the requested mode, effective font and reason. It does not persist changes to shell rc files. For a persistent explicit preference, set `export PI_STATUS_FONT=nerd` (or `ascii`) before sourcing the prompt in your own rc file. Existing explicit settings are supported. The renderer resolves the setting using shell builtins, so changing the mode or client hint does not need a new shell or add external commands to prompt rendering.
+
+For SSH auto detection, a known Nerd Font client can send its explicit hint with OpenSSH `SetEnv PI_STATUS_NERD_FONT=1` (e.g. `ssh -o SetEnv=PI_STATUS_NERD_FONT=1 pi@host`). This requires the SSH server administrator to permit the exact variable using `AcceptEnv PI_STATUS_NERD_FONT`. The installer does not edit SSH client/server configuration; if the hint is not received, auto remains ASCII. Do not enable wildcard AcceptEnv for this feature. A terminal switch within tmux or an SSH session may require a manual override.
+
+Docker examples (client capability is simulated; no actual font detection):
+
+```sh
+docker compose run --rm bash
+PI_STATUS_NERD_FONT=1 docker compose run --rm zsh
+PI_STATUS_FONT=nerd docker compose run --rm bash
+PI_STATUS_FONT=ascii PI_STATUS_NERD_FONT=1 docker compose run --rm zsh
+```
+
+Nerd Font glyphs still require the appropriate font in the terminal displaying the session. Docker and CI can verify emitted characters and switching logic, not actual glyph rendering.

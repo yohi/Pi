@@ -17,7 +17,8 @@ x-preview: &preview
   tty: true
   environment:
     PI_SCENARIO: ${PI_SCENARIO:-normal}
-    PI_STATUS_FONT: ${PI_STATUS_FONT:-ascii}
+    PI_STATUS_FONT: ${PI_STATUS_FONT:-auto}
+    PI_STATUS_NERD_FONT: ${PI_STATUS_NERD_FONT:-}
 services:
   bash:
     <<: *preview

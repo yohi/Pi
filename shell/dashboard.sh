@@ -59,6 +59,51 @@ pg_style() {
         *) pg_piece="$label $value";;
     esac
 }
+# Font capability is client-side. Never guess from TERM_PROGRAM or SSH alone.
+# A client may explicitly advertise support via PI_STATUS_NERD_FONT=1 (or 0).
+# Resolve using builtins only; no terminal queries, font scans or subprocesses.
+pg_font_resolve() {
+    local locale_name
+    pg_font_mode=${PI_STATUS_FONT:-auto}
+    pg_font_effective=ascii
+    case "$pg_font_mode" in
+        nerd) pg_font_effective=nerd; pg_font_reason='explicit Nerd Font override';;
+        ascii) pg_font_reason='explicit ASCII override';;
+        auto)
+            locale_name=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
+            case "${TERM:-}" in
+                linux|dumb|cons25|vt100|vt102) pg_font_reason='basic terminal'; return 0;;
+                '') pg_font_reason='terminal type unknown'; return 0;;
+            esac
+            case "$locale_name" in
+                *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;;
+                *) pg_font_reason='UTF-8 locale not advertised'; return 0;;
+            esac
+            case "${PI_STATUS_NERD_FONT:-}" in
+                1) pg_font_effective=nerd; pg_font_reason='client advertises Nerd Font support';;
+                0) pg_font_reason='client advertises no Nerd Font support';;
+                *) pg_font_reason='no explicit client capability; safe ASCII fallback';;
+            esac ;;
+        *) pg_font_reason='invalid mode; safe ASCII fallback';;
+    esac
+    return 0
+}
+# A function rather than an executable, so changes persist in the current shell.
+pi-font() {
+    if [ "$#" -ne 1 ]; then
+        printf '%s\n' 'Usage: pi-font auto|nerd|ascii|status' >&2
+        return 2
+    fi
+    case "$1" in
+        auto|nerd|ascii) export PI_STATUS_FONT="$1";;
+        status) ;;
+        *) printf '%s\n' 'Usage: pi-font auto|nerd|ascii|status' >&2; return 2;;
+    esac
+    pg_font_resolve
+    # Do not echo arbitrary environment data (including terminal control chars).
+    case "$pg_font_mode" in auto|nerd|ascii) ;; *) pg_font_mode=INVALID;; esac
+    printf 'Mode: %s\nEffective: %s\nReason: %s\n' "$pg_font_mode" "$pg_font_effective" "$pg_font_reason"
+}
 pg_lines() {
     local label value
     pg_net='' pg_sys=''
@@ -75,7 +120,8 @@ pg_lines() {
     pg_sys="Temp $pg_temp C | RAM $pg_memory MiB | $pg_piece | Disk $pg_disk"
     [ "$pg_disk" = UNKNOWN ] || pg_sys="$pg_sys%"
     [ "$pg_fresh" = OK ] || pg_net="$pg_net [$pg_fresh]"
-    if [ "${PI_STATUS_FONT:-}" = nerd ]; then
+    pg_font_resolve
+    if [ "$pg_font_effective" = nerd ]; then
         pg_net=$'\uF1EB'"$pg_net"; pg_sys=$'\uF2DB'" $pg_sys"
     fi
 }
