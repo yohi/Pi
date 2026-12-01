@@ -216,3 +216,67 @@ fi
 ! grep -q 'device wifi connect' "$MOCK_LOG"
 ! grep -q -- '--rescan yes' "$MOCK_LOG"
 echo 'PASS active recovery AP protected'
+
+# Explicit HCI peer diagnostics exclude LE and do not change link policy.
+cat > "$tmp/mock-bin/hcitool" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$MOCK_LOG"
+case "$*" in
+  '-i hci0 con') printf '%s\n' 'Connections:' ' > ACL 02:00:00:00:00:01 handle 11 state 1 lm CENTRAL AUTH ENCRYPT' ' < LE 02:00:00:00:00:02 handle 2048 state 1 lm CENTRAL AUTH ENCRYPT' ;;
+  '-i hci0 afh 02:00:00:00:00:01') echo "AFH map: ${MOCK_AFH:-0x1a080000f03f1e000050}" ;;
+  '-i hci0 rssi 02:00:00:00:00:01') echo 'RSSI return value: 0' ;;
+  '-i hci0 lq 02:00:00:00:00:01') echo 'Link quality: 117' ;;
+  '-i hci0 tpl 02:00:00:00:00:01 0'|'-i hci0 tpl 02:00:00:00:00:01 1') echo 'Transmit power level: 12' ;;
+  '-i hci0 lp 02:00:00:00:00:01') echo 'Link policy settings: RSWITCH SNIFF' ;;
+  *) exit 99 ;;
+esac
+SH
+cat > "$tmp/mock-bin/hciconfig" <<'SH'
+#!/usr/bin/env bash
+[[ "$*" == '-a' ]] && echo 'hci0: Type: Primary Bus: UART'
+SH
+chmod +x "$tmp/mock-bin/hcitool" "$tmp/mock-bin/hciconfig"
+: > "$MOCK_LOG"
+out=$("$bin" bt quality hci0 02:00:00:00:00:01)
+[[ "$out" == *'AFH channels: 20/79'* && "$out" == *'RSSI return value: 0'* ]]
+out=$(MOCK_AFH=0xb000020000fe3f000070 "$bin" bt quality hci0 02:00:00:00:00:01)
+[[ "$out" == *'AFH channels: 20/79'* ]]
+out=$(MOCK_AFH=invalid "$bin" bt quality hci0 02:00:00:00:00:01)
+[[ "$out" == *'AFH channels: UNKNOWN'* ]]
+out=$("$bin" bt quality hci0 02:00:00:00:00:02)
+[[ "$out" == *'ACL not confirmed'* ]]
+if grep -Eq ' (rssi|lq|tpl|lp|afh) 02:00:00:00:00:02' "$MOCK_LOG"; then exit 1; fi
+if "$bin" bt quality hci0 invalid >/dev/null 2>&1; then exit 1; fi
+echo 'PASS Bluetooth quality, AFH parsing, malformed map and LE exclusion'
+
+cat > "$tmp/mock-bin/ip" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  '-4 route get 192.168.44.1') echo "${MOCK_ROUTE:-192.168.44.1 dev bnep0 src 192.168.44.119 uid 1000}" ;;
+  '-4 -o addr show dev btnap0') echo "${MOCK_ADDR:-3: btnap0 inet 192.168.44.1/24 scope global btnap0}" ;;
+  *) exit 99 ;;
+esac
+SH
+cat > "$tmp/mock-bin/iperf3" <<'SH'
+#!/usr/bin/env bash
+printf 'iperf3 %s\n' "$*" >> "$MOCK_LOG"
+SH
+chmod +x "$tmp/mock-bin/ip" "$tmp/mock-bin/iperf3"
+printf 'host\n' > "$tmp/config/role"
+: > "$MOCK_LOG"
+"$bin" bench pan
+grep -Fxq 'iperf3 -4 -c 192.168.44.1 -B 192.168.44.119 --bind-dev bnep0 -p 5202 -t 20 -l 4K -R' "$MOCK_LOG"
+"$bin" bench pan --udp
+[[ $(grep -c ' -u -b ' "$MOCK_LOG") == 4 ]]
+: > "$MOCK_LOG"
+if MOCK_ROUTE='192.168.44.1 dev wlan0 src 192.168.44.119' "$bin" bench pan >/dev/null 2>&1; then exit 1; fi
+[[ ! -s "$MOCK_LOG" ]]
+printf 'pi\n' > "$tmp/config/role"
+if (( EUID == 0 )); then
+  "$bin" bench serve
+  grep -Fxq 'iperf3 -4 -s -B 192.168.44.1 --bind-dev btnap0 -p 5202' "$MOCK_LOG"
+  : > "$MOCK_LOG"
+  if MOCK_ADDR='3: btnap0 inet 192.168.44.2/24 scope global btnap0' "$bin" bench serve >/dev/null 2>&1; then exit 1; fi
+  [[ ! -s "$MOCK_LOG" ]]
+fi
+echo 'PASS explicit bounded benchmarks and PAN route/bind guards'

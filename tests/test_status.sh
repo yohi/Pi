@@ -214,3 +214,17 @@ if command -v script >/dev/null; then
 else
     echo 'SKIP interactive nounset (script unavailable)'
 fi
+
+# New cache keys remain optional and are discarded when stale.
+printf 'epoch=%s\nwifi=UP\nsignal=-68\nband=5GHz\nfrequency=5660\nrxrate=81.0\ntxrate=135.0\n' "$(date +%s)" > "$PI_STATUS_CACHE"
+pg_read; pg_mode=plain; pg_lines
+[[ $pg_net == *'WiFi UP -68dBm 5GHz'* ]]
+out=$(pg_dashboard)
+[[ $out == *'5660 MHz'* && $out == *'PHY RX 81.0 / TX 135.0 Mbps'* ]]
+printf 'epoch=%s\nwifi=UP\nband=BOGUS\nfrequency=oops\nrxrate=1.2.3\ntxrate=oops\n' "$(date +%s)" > "$PI_STATUS_CACHE"
+pg_read
+[[ $pg_band == UNKNOWN && $pg_frequency == UNKNOWN && $pg_rxrate == UNKNOWN && $pg_txrate == UNKNOWN ]]
+printf 'epoch=%s\nwifi=UP\nband=5GHz\n' "$(( $(date +%s)-120 ))" > "$PI_STATUS_CACHE"
+pg_read
+[[ $pg_fresh == STALE && $pg_band == UNKNOWN ]]
+echo 'PASS Wi-Fi band, frequency and PHY rate cache fields'

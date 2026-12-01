@@ -2,6 +2,7 @@
 pg_reset() {
     pg_epoch=0
     pg_pan=UNKNOWN pg_wifi=UNKNOWN pg_signal=UNKNOWN pg_wan=UNKNOWN
+    pg_band=UNKNOWN pg_frequency=UNKNOWN pg_rxrate=UNKNOWN pg_txrate=UNKNOWN
     pg_ts=UNKNOWN pg_ap=UNKNOWN pg_temp=UNKNOWN pg_power=UNKNOWN
     pg_memory=UNKNOWN pg_swap=UNKNOWN pg_disk=UNKNOWN pg_load=UNKNOWN
     pg_uptime=UNKNOWN pg_guardian=UNKNOWN pg_fresh=UNKNOWN
@@ -25,6 +26,12 @@ pg_read() {
         case "$key" in
             epoch) pg_epoch=$val;;
             pan) pg_pan=$val;; wifi) pg_wifi=$val;; signal) pg_signal=$val;;
+            band) case "$val" in 2.4GHz|5GHz|6GHz) pg_band=$val;; esac;;
+            frequency) case "$val" in [0-9][0-9][0-9][0-9]) pg_frequency=$val;; esac;;
+            rxrate|txrate)
+                case "$val" in *[!0-9.]*|.*|*.*.*|*.) continue;; esac
+                [ "${#val}" -le 9 ] || continue
+                if [ "$key" = rxrate ]; then pg_rxrate=$val; else pg_txrate=$val; fi;;
             wan) pg_wan=$val;; ts) pg_ts=$val;; ap) pg_ap=$val;;
             temp) pg_temp=$val;; power) pg_power=$val;; memory) pg_memory=$val;;
             swap) pg_swap=$val;; disk) pg_disk=$val;; load) pg_load=$val;;
@@ -231,6 +238,7 @@ pg_status_lines() {
     pg_state_tone "$pg_pan"; pg_add "$pg_tone" $'\uF293' "PAN $pg_pan"
     wifi="WiFi $pg_wifi"
     if [ "$pg_wifi" = UP ] && [ "$pg_signal" != UNKNOWN ]; then wifi="WiFi UP $pg_signal""dBm"; fi
+    if [ "$pg_wifi" = UP ] && [ "$pg_band" != UNKNOWN ]; then wifi="$wifi $pg_band"; fi
     pg_state_tone "$pg_wifi"; pg_add "$pg_tone" $'\uF1EB' "$wifi"
     pg_state_tone "$pg_wan"; pg_add "$pg_tone" $'\uF0AC' "WAN $pg_wan"
     pg_state_tone "$pg_ts"; pg_add "$pg_tone" $'\uF023' "TS $pg_ts"
@@ -272,6 +280,12 @@ pg_dashboard() {
     pg_add memory '' "Swap $pg_swap MiB"
     printf '%s\n' "$pg_row"
     pg_color info 'NETWORK'; printf '%s\n%s\n' "$pg_piece" "$pg_net"
+    if [ "$pg_wifi" = UP ]; then
+        pg_begin
+        pg_add info '' "WiFi $pg_band / $pg_frequency MHz"
+        pg_add muted '' "PHY RX $pg_rxrate / TX $pg_txrate Mbps"
+        printf '%s\n' "$pg_row"
+    fi
     pg_begin
     pg_state_tone "$pg_guardian"
     pg_add "$pg_tone" '' "PAN Guardian $pg_guardian"
