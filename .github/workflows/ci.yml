@@ -16,6 +16,13 @@ jobs:
           sh -n uninstall.sh
           bash -n tests/test_guardian.sh
           bash -n tests/test_installer_dryrun.sh
+      - name: Zsh for prompt tests
+        run: sudo apt-get update -qq && sudo apt-get install -y zsh
+      - name: Status and prompt tests
+        run: |
+          bash -n bin/pi-status bin/pi-status-refresh
+          zsh -n shell/prompt.zsh
+          bash tests/test_status.sh
       - name: Offline mock tests
         run: |
           sudo bash tests/test_guardian.sh

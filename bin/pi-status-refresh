@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Read-only observations; the only write is an atomic cache replacement.
+set -eu
+export LC_ALL=C
+umask 022
+dir=/run/pi-status
+[[ -d "$dir" && ! -L "$dir" ]] || exit 1
+tmp=$(mktemp "$dir/.snapshot.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+probe() { timeout 2s "$@" 2>/dev/null; }
+pan=UNKNOWN
+if links=$(probe ip -o link show master btnap0); then
+    pan=READY
+    if [[ $links =~ bnep[0-9]+: ]]; then pan=UP; fi
+elif probe ip link show >/dev/null; then
+    pan=DOWN
+fi
+wifi=UNKNOWN; signal=UNKNOWN; ap=UNKNOWN
+if state=$(probe nmcli -g GENERAL.STATE device show wlan0); then
+    case "$state" in
+        100*) wifi=UP;;
+        30*|20*|10*) wifi=DOWN;;
+        40*|50*|60*|70*|80*|90*) wifi=CONNECTING;;
+    esac
+    if conn=$(probe nmcli -g GENERAL.CONNECTION device show wlan0); then
+        if [[ $wifi == UP && $conn == Pi-Zero2W-Recovery ]]; then
+            ap=ON; wifi=AP
+        elif [[ $wifi == UP || $wifi == DOWN ]]; then ap=OFF; fi
+    fi
+fi
+if [[ $wifi == UP ]]; then
+    if link=$(probe iw dev wlan0 link); then
+        signal=$(awk '/signal: / {print $2; exit}' <<< "$link")
+        [[ $signal =~ ^-?[0-9]{1,3}$ ]] || signal=UNKNOWN
+    fi
+fi
+wan=UNKNOWN
+if conn=$(probe nmcli networking connectivity); then
+    case "$conn" in
+        full) wan=UP;; none) wan=DOWN;; limited) wan=LIMITED;; portal) wan=PORTAL;;
+    esac
+fi
+ts=UNKNOWN
+if command -v tailscale >/dev/null && command -v python3 >/dev/null; then
+    if json=$(probe tailscale status --json); then
+        ts=$(python3 -c 'import json,sys
+try:
+ d=json.load(sys.stdin); state=d.get("BackendState")
+ print("UP" if state=="Running" and (d.get("Self") or {}).get("Online") is True else "DOWN" if state in ("Stopped","NeedsLogin","NeedsMachineAuth") or (state=="Running" and (d.get("Self") or {}).get("Online") is False) else "UNKNOWN")
+except (ValueError,TypeError,AttributeError): print("UNKNOWN")' <<< "$json" 2>/dev/null) || ts=UNKNOWN
+    fi
+fi
+temp=UNKNOWN
+if read -r raw < /sys/class/thermal/thermal_zone0/temp 2>/dev/null && [[ $raw =~ ^[0-9]{1,6}$ ]]; then
+    printf -v temp '%d.%d' "$((10#$raw / 1000))" "$((10#$raw / 100 % 10))"
+fi
+power=UNKNOWN
+if throttle=$(probe vcgencmd get_throttled) && [[ $throttle =~ ^throttled=0x[0-9a-fA-F]{1,8}$ ]]; then
+    bits=$((16#${throttle#*=0x}))
+    if (( bits & 15 )); then power=ALERT
+    elif (( bits & 983040 )); then power=HISTORY
+    else power=OK; fi
+fi
+memory=$(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {if(t>0 && a>=0 && a<=t) printf "%d/%d", (t-a)/1024,t/1024; else print "UNKNOWN"}' /proc/meminfo) || memory=UNKNOWN
+swap=$(awk '/^SwapTotal:/ {t=$2} /^SwapFree:/ {f=$2} END {if(t>=0 && f>=0 && f<=t) printf "%d/%d",(t-f)/1024,t/1024; else print "UNKNOWN"}' /proc/meminfo) || swap=UNKNOWN
+disk=$(probe df -P / | awk 'NR==2 {gsub(/%/,"",$5); print $5}') || disk=UNKNOWN
+[[ $disk =~ ^[0-9]{1,3}$ ]] || disk=UNKNOWN
+load=UNKNOWN; uptime=UNKNOWN
+if read -r l1 l5 l15 rest < /proc/loadavg; then load="$l1/$l5/$l15"; fi
+if read -r seconds rest < /proc/uptime && [[ $seconds =~ ^[0-9]+[.][0-9]+$ ]]; then
+    seconds=${seconds%.*}
+    uptime="$((seconds/86400))d$((seconds%86400/3600))h$((seconds%3600/60))m"
+fi
+guardian=UNKNOWN
+if g=$(probe systemctl is-active pi-pan-guardian-pan.timer); then
+    [[ $g == active ]] && guardian=ACTIVE
+elif [[ $g == inactive || $g == failed ]]; then guardian=INACTIVE
+fi
+printf '%s\n' "epoch=$(date +%s)" "pan=$pan" "wifi=$wifi" "signal=$signal" "wan=$wan" "ts=$ts" "ap=$ap" "temp=$temp" "power=$power" "memory=$memory" "swap=$swap" "disk=$disk" "load=$load" "uptime=$uptime" "guardian=$guardian" > "$tmp"
+chmod 0644 "$tmp"
+mv -fT "$tmp" "$dir/snapshot"

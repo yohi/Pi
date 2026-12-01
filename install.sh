@@ -10,10 +10,11 @@ INSTALL_DEPS=1
 DRY_RUN=0
 OFFLINE_TEST=0
 DEMO=0
+SHELL_DASHBOARD=0
 
 usage() {
   cat <<USAGE
-Usage: sudo sh install.sh --role pi|host [--profile NAME] [--ref COMMIT_OR_TAG] [--no-install-deps] [--dry-run|--offline-test|--demo]
+Usage: sudo sh install.sh --role pi|host [--profile NAME] [--ref COMMIT_OR_TAG] [--no-install-deps] [--shell-dashboard] [--dry-run|--offline-test|--demo]
 Examples (after publishing the repository):
   curl -fsSL https://raw.githubusercontent.com/yohi/Pi/master/install.sh | sudo sh -s -- --role pi
   curl -fsSL https://raw.githubusercontent.com/yohi/Pi/master/install.sh | sudo sh -s -- --role host
@@ -31,11 +32,13 @@ while [ "$#" -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift ;;
     --offline-test) OFFLINE_TEST=1; shift ;;
     --demo) DEMO=1; shift ;;
+    --shell-dashboard) SHELL_DASHBOARD=1; shift ;;
     --help|-h) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
 [ "$ROLE" = pi ] || [ "$ROLE" = host ] || { echo 'Specify --role pi or --role host' >&2; exit 2; }
+if [ "$SHELL_DASHBOARD" -eq 1 ] && [ "$ROLE" != pi ]; then echo "--shell-dashboard requires --role pi" >&2; exit 2; fi
 if [ "$((DRY_RUN + OFFLINE_TEST + DEMO))" -gt 1 ]; then
   echo 'Choose only one of --dry-run, --offline-test or --demo.' >&2
   exit 2
@@ -83,12 +86,20 @@ fi
 # Fetch all sources and verify complete file integrity before modifying installed files.
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT HUP INT TERM
-mkdir -p "$STAGE/bin" "$STAGE/systemd" "$STAGE/tests"
+mkdir -p "$STAGE/bin" "$STAGE/systemd" "$STAGE/tests" "$STAGE/shell"
 BASE="https://raw.githubusercontent.com/$REPOSITORY/$INSTALL_REF"
 fetch() { curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 --proto '=https' --tlsv1.2 "$BASE/$1" -o "$STAGE/$1"; }
 fetch MANIFEST.sha256
 for file in \
   bin/pi-panctl \
+  bin/pi-status \
+  bin/pi-status-refresh \
+  shell/dashboard.sh \
+  shell/prompt.bash \
+  shell/prompt.zsh \
+  tests/test_status.sh \
+  systemd/pi-status.service \
+  systemd/pi-status.timer \
   tests/test_guardian.sh \
   uninstall.sh \
   systemd/pi-pan-guardian-pan.service \
@@ -101,12 +112,16 @@ done
 bash -n "$STAGE/bin/pi-panctl" || { echo 'Invalid application script; no files installed.' >&2; exit 1; }
 sh -n "$STAGE/uninstall.sh" || { echo 'Invalid uninstaller; no files installed.' >&2; exit 1; }
 bash -n "$STAGE/tests/test_guardian.sh" || { echo 'Invalid mock test; no files installed.' >&2; exit 1; }
+for script in bin/pi-status bin/pi-status-refresh shell/dashboard.sh shell/prompt.bash tests/test_status.sh; do
+  bash -n "$STAGE/$script" || exit 1
+done
 if [ "$OFFLINE_TEST" -eq 1 ]; then
   # curl -o creates regular non-executable files. Restore only the verified
   # staged test target's execute bit; do not change installed system files.
   chmod 700 "$STAGE/bin/pi-panctl"
   echo 'OFFLINE TEST: running isolated nmcli/systemctl mocks (no real services or settings touched).'
   bash "$STAGE/tests/test_guardian.sh"
+  bash "$STAGE/tests/test_status.sh"
   echo 'OFFLINE TEST PASS: downloaded, SHA-256 verified, syntax checked, and mock scenarios passed.'
   exit 0
 fi
@@ -145,7 +160,7 @@ printf '%s\n' "$PAN_PROFILE" > /etc/pi-pan-guardian/pan-profile
 chmod 644 /etc/pi-pan-guardian/role /etc/pi-pan-guardian/pan-profile
 install -m 755 "$STAGE/bin/pi-panctl" /usr/local/sbin/pi-panctl
 install -m 755 "$STAGE/uninstall.sh" /usr/local/sbin/pi-pan-guardian-uninstall
-for file in "$STAGE"/systemd/*; do
+for file in "$STAGE"/systemd/pi-pan-guardian-*; do
   install -m 644 "$file" "/etc/systemd/system/$(basename "$file")"
 done
 systemctl daemon-reload
@@ -159,6 +174,21 @@ if nmcli -g connection.id connection show "$PAN_PROFILE" >/dev/null 2>&1; then
 else
   echo "PAN profile '$PAN_PROFILE' absent. Files installed, timer not enabled. Existing network settings preserved." >&2
   echo 'Configure a correct NM Bluetooth NAP/PANU profile, then run: sudo pi-panctl pan configure' >&2
+fi
+
+if [ "$SHELL_DASHBOARD" -eq 1 ]; then
+  install -d -m 755 /usr/local/share/pi-status
+  install -m 755 "$STAGE/bin/pi-status" /usr/local/bin/pi-status
+  install -m 755 "$STAGE/bin/pi-status-refresh" /usr/local/sbin/pi-status-refresh
+  for file in "$STAGE"/shell/*; do
+    install -m 644 "$file" "/usr/local/share/pi-status/$(basename "$file")"
+  done
+  for file in "$STAGE"/systemd/pi-status.*; do
+    install -m 644 "$file" "/etc/systemd/system/$(basename "$file")"
+  done
+  systemctl daemon-reload
+  systemctl enable --now pi-status.timer
+  echo 'Opt in per user: source /usr/local/share/pi-status/prompt.bash (or prompt.zsh)'
 fi
 
 # No automatic AP activation at install time. Existing Wi-Fi and legacy recovery services are untouched.

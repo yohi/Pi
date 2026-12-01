@@ -158,3 +158,25 @@ sha256sum -c MANIFEST.sha256
 - NetworkManager settings: https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nm-settings-nmcli.html
 - BlueZ NAP registration: https://github.com/bluez/bluez/blob/master/doc/org.bluez.NetworkServer.rst
 - Raspberry Pi Zero 2 W wireless: https://www.raspberrypi.com/documentation/computers/zero.html
+
+## Optional Pi shell dashboard
+
+Install the existing Pi role with the explicit extra flag `--shell-dashboard` (use a reviewed commit SHA for both bootstrap URL and --ref). The status timer is installed/enabled only with that flag. It reads local observations every 30 seconds; it never changes network profiles or performs an active WAN probe. Existing Guardian installation still performs its original PAN autoconnect setup.
+
+Run `pi-status` as a normal user for details. For Bash, add the following guarded line to your own ~/.bashrc (Zsh: ~/.zshrc and prompt.zsh):
+
+```sh
+[ ! -r /usr/local/share/pi-status/prompt.bash ] || . /usr/local/share/pi-status/prompt.bash
+```
+
+This is an opt-in prompt replacement; no rc file is written by the installer. It shows an SSH dashboard once per interactive shell and cached status at each prompt. Set `PI_STATUS_FONT=nerd` before sourcing for Nerd Font symbols; ASCII is default. Existing custom prompts/hooks may conflict; remove the source line and start a fresh shell to restore the prior prompt. Stop sampling with `sudo systemctl disable --now pi-status.timer`. No network action is triggered by the display.
+
+PAN UP means a bnep port is attached to btnap0, READY means bridge exists without a detected peer; this is not an end-to-end reachability test. Wi-Fi/AP uses wlan0 and the existing Pi-Zero2W-Recovery profile. WAN uses the NetworkManager cached connectivity result (UNKNOWN if unavailable; not an active internet test). Tailscale status requires tailscale and Python 3; UP is local online state, not peer reachability. Power HISTORY indicates historical throttle/undervoltage flags; ALERT indicates a current flag. Missing tools and readings are UNKNOWN. Cache older than 90 seconds is STALE and all values are discarded. Cache is local, world-readable, and contains no SSIDs, IPs, or secrets. The sample interval is 30 seconds after each completed collection.
+
+Docker/local checkout preview (no installation, no hardware, no service changes):
+```sh
+bash bin/pi-status --demo
+bash tests/test_status.sh
+```
+
+Real Pi power, Bluetooth, wireless and service observations still require hardware validation. Noninteractive SSH, SCP and SFTP do not get dashboard output. The demo uses fixed synthetic values.

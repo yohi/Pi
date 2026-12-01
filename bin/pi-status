@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Display cache or deterministic demo without touching hardware.
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+if [[ -r "$here/../shell/dashboard.sh" ]]; then
+    source "$here/../shell/dashboard.sh"
+else
+    source /usr/local/share/pi-status/dashboard.sh || exit 1
+fi
+case "$#" in
+    0) pg_read;;
+    1) [[ $1 == --demo ]] || { echo 'Usage: pi-status [--demo]' >&2; exit 2; }; pg_demo;;
+    *) echo 'Usage: pi-status [--demo]' >&2; exit 2;;
+esac
+pg_mode=plain
+[[ -t 1 && $TERM != dumb && -z $NO_COLOR ]] && pg_mode=tty
+pg_dashboard
