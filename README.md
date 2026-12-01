@@ -2,7 +2,7 @@
 
 Raspberry Pi Zero 2 W の **Bluetooth PAN (NAP)** と Ubuntu Host の **PANU** を既存の NetworkManager プロファイルのまま維持し、切断時の再アクティベーション、任意で有効化できる Wi-Fi 復旧 AP、Bash + `fzf` の TUI を提供します。
 
-> **実機では未検証。** 既存 PAN (`pi-bt-pan`, `btnap0`, `192.168.44.1`) と Ubuntu (`pi-zero2w-pan`, `98:FE:54:9C:41:B1`) を基準に作成。`bash -n`、モックテスト、インストーラのダウンロード整合性検証を実施。実機インストールは未実施。
+> **実機で一部確認済み。** 2026-12-01にZero 2 WでPAN経由SSH、シェルダッシュボード、USB Wi-Fiによる5GHz接続を観測しました。稼働中のcommitの厳密な照合、障害復旧、AP、長時間運用、新規診断CLIは未検証です。詳細は [実機構成](docs/HARDWARE.md) と [通信診断](docs/NETWORK-DIAGNOSTICS.md)。
 
 ## 1. GitHubへ公開後のインストール
 
@@ -150,7 +150,7 @@ bash tests/test_installer_dryrun.sh  # --offline-test / non-systemd fail-fast �
 sha256sum -c MANIFEST.sha256
 ```
 
-実機未検証のため、BlueZ/NetworkManagerのバージョンによる挙動、AP+PAN同時運用、ブート直後のタイミング、旧タイマー移行時の競合、既存APプロファイルのフォーマット差は未確定です。**最初は既存PANを維持してPiとHostに導入し、APを無効のまま確認**することを推奨します。
+部分的な実機観測に限られるため、BlueZ/NetworkManagerのバージョンによる挙動、AP+PAN同時運用、ブート直後のタイミング、旧タイマー移行時の競合、既存APプロファイルのフォーマット差は未確定です。**最初は既存PANを維持してPiとHostに導入し、APを無効のまま確認**することを推奨します。
 
 ### Reference
 
@@ -253,7 +253,7 @@ bash bin/pi-status --demo
 bash tests/test_status.sh
 ```
 
-Real Pi power, Bluetooth, wireless and service observations still require hardware validation. Noninteractive SSH, SCP and SFTP do not get dashboard output. The demo uses fixed synthetic values.
+Basic real Pi observations were recorded on 2026-12-01; exact deployed commit, new diagnostics, recovery and long-term behavior remain unverified. Noninteractive SSH, SCP and SFTP do not get dashboard output. The demo uses fixed synthetic values.
 
 ### Docker Compose: interactive shell preview
 
@@ -333,3 +333,20 @@ PI_STATUS_FONT=ascii docker compose run --rm bash
 ```
 
 The dashboard shares the common per-segment renderer in both font modes. Zsh uses explicitly marked non-printing ANSI color spans and escapes literal percent signs; tests compare fully expanded prompt text and check PTY output for extra percent markers. The Docker preview sets USER/LOGNAME to pi for consistency, but rendering does not trust those environment values.
+
+## 7. 通信品質診断（任意・手動）
+
+```sh
+sudo pi-panctl bt quality
+sudo pi-panctl bt monitor
+sudo pi-panctl diagnose
+# Piの別端末で一時サーバー（最大180秒、Ctrl-Cで停止）
+sudo pi-panctl bench serve
+# Hostから、別々に実行
+sudo pi-panctl bench pan
+sudo pi-panctl bench pan --udp
+# Piで明示的に外部WAN測定（合計約35 MB）
+sudo pi-panctl bench wan
+```
+
+診断は既存接続・サービス設定を変更しません。ベンチマークは明示的な操作のみで、通信を飽和させる可能性があります。iperf3、旧式BlueZツール、iw等は任意の依存関係です。追加インストールやサービス起動は自動で行いません。PANベンチマークは既存のbtnap0 / 192.168.44.1 / TCP・UDP 5202を前提にインターフェースとIPを束縛します。Host側で直接BNEP経路を確認できなければ拒否します。Wi-Fi周波数とPHYリンク速度は既存の30秒キャッシュに追加し、Bluetooth品質は手動診断に限定します。[詳細](docs/NETWORK-DIAGNOSTICS.md)

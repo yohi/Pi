@@ -16,6 +16,7 @@ elif probe ip link show >/dev/null; then
     pan=DOWN
 fi
 wifi=UNKNOWN; signal=UNKNOWN; ap=UNKNOWN
+band=UNKNOWN; frequency=UNKNOWN; rxrate=UNKNOWN; txrate=UNKNOWN
 if state=$(probe nmcli -g GENERAL.STATE device show wlan0); then
     case "$state" in
         100*) wifi=UP;;
@@ -32,6 +33,17 @@ if [[ $wifi == UP ]]; then
     if link=$(probe iw dev wlan0 link); then
         signal=$(awk '/signal: / {print $2; exit}' <<< "$link")
         [[ $signal =~ ^-?[0-9]{1,3}$ ]] || signal=UNKNOWN
+        frequency=$(awk '/^[[:space:]]*freq:/ && $2 ~ /^[0-9]+([.][0-9]+)?$/ {printf "%d", $2; exit}' <<< "$link")
+        if [[ $frequency =~ ^[1-9][0-9]{3}$ ]]; then
+            if (( frequency >= 2400 && frequency <= 2500 )); then band=2.4GHz
+            elif (( frequency >= 4900 && frequency < 5925 )); then band=5GHz
+            elif (( frequency >= 5925 && frequency <= 7125 )); then band=6GHz
+            else frequency=UNKNOWN; fi
+        else frequency=UNKNOWN; fi
+        rxrate=$(awk '/^[[:space:]]*rx bitrate:/ && $3 ~ /^[0-9]+([.][0-9]+)?$/ && $4=="MBit/s" {print $3; exit}' <<< "$link")
+        txrate=$(awk '/^[[:space:]]*tx bitrate:/ && $3 ~ /^[0-9]+([.][0-9]+)?$/ && $4=="MBit/s" {print $3; exit}' <<< "$link")
+        [[ $rxrate =~ ^[0-9]{1,5}([.][0-9]{1,3})?$ ]] || rxrate=UNKNOWN
+        [[ $txrate =~ ^[0-9]{1,5}([.][0-9]{1,3})?$ ]] || txrate=UNKNOWN
     fi
 fi
 wan=UNKNOWN
@@ -76,6 +88,6 @@ if g=$(probe systemctl is-active pi-pan-guardian-pan.timer); then
     [[ $g == active ]] && guardian=ACTIVE
 elif [[ $g == inactive || $g == failed ]]; then guardian=INACTIVE
 fi
-printf '%s\n' "epoch=$(date +%s)" "pan=$pan" "wifi=$wifi" "signal=$signal" "wan=$wan" "ts=$ts" "ap=$ap" "temp=$temp" "power=$power" "memory=$memory" "swap=$swap" "disk=$disk" "load=$load" "uptime=$uptime" "guardian=$guardian" > "$tmp"
+printf '%s\n' "epoch=$(date +%s)" "pan=$pan" "wifi=$wifi" "signal=$signal" "band=$band" "frequency=$frequency" "rxrate=$rxrate" "txrate=$txrate" "wan=$wan" "ts=$ts" "ap=$ap" "temp=$temp" "power=$power" "memory=$memory" "swap=$swap" "disk=$disk" "load=$load" "uptime=$uptime" "guardian=$guardian" > "$tmp"
 chmod 0644 "$tmp"
 mv -fT "$tmp" "$dir/snapshot"

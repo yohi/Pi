@@ -16,7 +16,7 @@ check() {
     output=$(pi-status)
     for expected in "$2" "${@:3}"; do [[ "$output" == *"$expected"* ]]; done
 }
-check normal 'PAN UP' 'WiFi UP -54dBm' 'WAN UP' 'TS UP' 'AP OFF'
+check normal 'PAN UP' 'WiFi UP -54dBm 5GHz' 'PHY RX 81.0 / TX 135.0 Mbps' 'WAN UP' 'TS UP' 'AP OFF'
 check wifi-down 'PAN UP' 'WiFi DOWN' 'WAN DOWN' 'TS DOWN' 'AP OFF'
 check recovery-ap 'PAN UP' 'WiFi AP' 'WAN DOWN' 'TS DOWN' 'AP ON'
 check undervoltage 'Power ALERT'
