@@ -385,3 +385,64 @@ grep -Fq 'Action failed; no automatic retry.' "$tmp/bench.out"
 grep -Fxq MENU_CONTINUES "$tmp/bench.out"
 [[ $(grep -c '^iperf3 ' "$MOCK_LOG") == 1 ]]
 printf 'PASS F-001 T08 conditional execution and actual run_action continuation\n'
+
+# Security probes: allow only documented read operations. No actual network,
+# service control, pairing, or firewall mutation, even in the full audit.
+mkdir "$tmp/security-bin"
+cat > "$tmp/security-bin/probe" <<'SH'
+#!/usr/bin/env bash
+cmd="${0##*/}"
+printf '%s %s\n' "$cmd" "$*" >> "$SEC_LOG"
+case "$cmd:$*" in
+  'bluetoothctl:show')
+    [[ "${SEC_BT_FAIL:-0}" == 0 ]] || exit 1
+    printf 'Controller synthetic\n Powered: yes\n Discoverable: no\n Pairable: no\n Discovering: no\n DiscoverableTimeout: 0x00000078 (120)\n' ;;
+  'bluetoothctl:devices Paired'|'bluetoothctl:devices Trusted') echo 'Device 02:00:00:00:00:01 synthetic' ;;
+  'sshd:-T')
+    [[ "${SEC_SSH_FAIL:-0}" == 0 ]] || exit 1
+    printf 'permitrootlogin no\npubkeyauthentication yes\npasswordauthentication no\nkbdinteractiveauthentication no\npermitemptypasswords no\nx11forwarding no\n' ;;
+  'ss:-lntup') printf 'Netid State Local Address:Port\n tcp LISTEN 0.0.0.0:22\n' ;;
+  'systemctl:show '*)
+    [[ $# == 8 && "$3 $4 $5 $6 $7 $8" == '-p LoadState -p ActiveState -p UnitFileState' ]] || exit 99
+    printf 'LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n' ;;
+  'nft:list table inet pi_guard')
+    [[ "${SEC_NFT_FAIL:-0}" == 0 ]] || exit 1
+    printf 'table inet pi_guard {\n chain input { type filter hook input priority 10; policy accept; }\n}\n' ;;
+  'nft:list tables') printf 'table ip nm-shared-btnap0\ntable inet pi_guard\n' ;;
+  'nft:list ruleset') echo 'table inet pi_guard {}' ;;
+  'btmgmt:info') echo 'current settings: powered ssp br/edr secure-conn' ;;
+  'hcitool:con') echo ' > ACL 02:00:00:00:00:01 handle 11 state 1 lm CENTRAL AUTH ENCRYPT' ;;
+  'ip:-4 route'|'ip:-6 route') echo 'synthetic route' ;;
+  'cat:/etc/bluetooth/main.conf')
+    printf '[General]\nDiscoverableTimeout = 120\nPairableTimeout = 120\nSecureConnections = on\n[Other]\nDebugKeys = true\n' ;;
+  'cat:'*) exec /bin/cat "$@" ;;
+  *) printf 'UNEXPECTED %s %s\n' "$cmd" "$*" >> "$SEC_LOG"; exit 99 ;;
+esac
+SH
+chmod +x "$tmp/security-bin/probe"
+for cmd in bluetoothctl sshd ss systemctl nft btmgmt hcitool ip cat; do ln -s probe "$tmp/security-bin/$cmd"; done
+(
+  export PATH="$tmp/security-bin:$PATH" SEC_LOG="$tmp/security.log"
+  printf 'pi\n' > "$tmp/config/role"
+  : > "$SEC_LOG"
+  out=$("$bin" security status)
+  [[ "$out" == *'Discoverable: no'* && "$out" == *'permitrootlogin no'* && "$out" == *'0.0.0.0:22'* && "$out" == *'ActiveState=inactive'* && "$out" == *'table inet pi_guard'* ]]
+  if grep -Eq '^(btmgmt|hcitool|ip |nft list ruleset|UNEXPECTED)' "$SEC_LOG"; then exit 1; fi
+  : > "$SEC_LOG"
+  out=$("$bin" security audit)
+  [[ "$out" == *'PairableTimeout = 120'* && "$out" == *'AUTH ENCRYPT'* && "$out" == *'Trusted devices'* && "$out" == *'Active nftables ruleset'* && "$out" != *'DebugKeys = true'* ]]
+  grep -Fxq 'nft list ruleset' "$SEC_LOG"
+  if grep -q '^UNEXPECTED ' "$SEC_LOG"; then exit 1; fi
+  out=$(SEC_BT_FAIL=1 SEC_SSH_FAIL=1 SEC_NFT_FAIL=1 "$bin" security status)
+  [[ "$out" == *'Bluetooth default controller (runtime): UNKNOWN'* && "$out" == *'SSH global effective settings (Match overrides not evaluated): UNKNOWN'* && "$out" == *'Wi-Fi ingress table (presence is not policy validation): UNKNOWN'* ]]
+  printf 'host\n' > "$tmp/config/role"
+  : > "$SEC_LOG"
+  out=$("$bin" security status)
+  [[ "$out" == *'Security status (host; read only)'* ]]
+  if grep -Eq 'pi-guard.service|nft list table inet pi_guard|UNEXPECTED' "$SEC_LOG"; then exit 1; fi
+  : > "$SEC_LOG"
+  if "$bin" security audit extra >/dev/null 2>&1; then exit 1; fi
+  [[ ! -s "$SEC_LOG" ]]
+)
+printf 'pi\n' > "$tmp/config/role"
+echo 'PASS security status/audit role handling, read-only calls, UNKNOWN and configured/runtime separation'

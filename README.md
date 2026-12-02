@@ -350,3 +350,12 @@ sudo pi-panctl bench wan
 ```
 
 診断は既存接続・サービス設定を変更しません。ベンチマークは明示的な操作のみで、通信を飽和させる可能性があります。iperf3、旧式BlueZツール、iw等は任意の依存関係です。追加インストールやサービス起動は自動で行いません。PANベンチマークは既存のbtnap0 / 192.168.44.1 / TCP・UDP 5202を前提にインターフェースとIPを束縛します。Host側で直接BNEP経路を確認できなければ拒否します。Wi-Fi周波数とPHYリンク速度は既存の30秒キャッシュに追加し、Bluetooth品質は手動診断に限定します。[詳細](docs/NETWORK-DIAGNOSTICS.md)
+
+## 8. セキュリティ診断（任意・読み取り専用）
+
+```sh
+sudo pi-panctl security status
+sudo pi-panctl security audit
+```
+
+Pi/Host双方のCLIとTUIに対応。Bluetoothの現在値、SSHのグローバル有効設定、公開待ち受け、不要サービスの状態、nftablesの観測情報を表示します。auditはさらに設定ファイルの限定項目、接続・ペアリング、経路とルールセットを表示します。未取得・失敗はUNKNOWNとし、安全性を自動認定しません。インストーラや診断による設定変更は行いません。手動設定・復旧・実機確認手順は [SECURITY.md](docs/SECURITY.md) を参照してください。出力の外部共有前に識別子を匿名化してください。

@@ -535,6 +535,74 @@ bench_wan() {
   printf '%s\n' "$result"
 }
 
+
+# Security observations are local, read-only and explicitly invoked. Missing
+# commands, denied permissions and incomplete output are never a security PASS.
+security_filtered() {
+  local title="$1" filter="$2" output
+  shift 2
+  if output=$(diag_probe "$@") && output=$(awk "$filter" <<< "$output") && [[ -n "$output" ]]; then
+    printf '%s\n%s\n' "$title" "$output"
+  else
+    printf '%s: UNKNOWN (unavailable, failed or no matching fields)\n' "$title"
+  fi
+}
+security_unit() {
+  local unit="$1" output
+  if output=$(diag_probe systemctl show "$unit" -p LoadState -p ActiveState -p UnitFileState) &&
+     [[ -n "$output" ]]; then
+    printf '%s:\n%s\n' "$unit" "$output"
+  else
+    printf '%s: UNKNOWN (unit query failed)\n' "$unit"
+  fi
+}
+security_status() {
+  local selected_role unit
+  selected_role=$(role) || return 1
+  [[ "$selected_role" == pi || "$selected_role" == host ]] || fail 'Unknown role.'
+  printf '=== Security status (%s; read only) ===\n' "$selected_role"
+  printf 'Observations only; not a security PASS or external reachability test.\n'
+  if (( EUID != 0 )); then printf 'NOTE: sudo may be required for SSH, process and firewall details.\n'; fi
+  security_filtered 'Bluetooth default controller (runtime)' \
+    '/^[[:space:]]*(Powered|Discoverable|Pairable|Discovering|DiscoverableTimeout):/ {print}' \
+    bluetoothctl show
+  security_filtered 'SSH global effective settings (Match overrides not evaluated)' \
+    '$1 ~ /^(permitrootlogin|pubkeyauthentication|passwordauthentication|kbdinteractiveauthentication|permitemptypasswords|x11forwarding)$/ {print}' \
+    sshd -T
+  printf '\n=== Local listening sockets (not proof of external exposure) ===\n'
+  diag_show 'TCP/UDP listeners' ss -lntup
+  printf '\n=== Service state (active and enabled are separate) ===\n'
+  for unit in iperf3.service avahi-daemon.socket avahi-daemon.service rpcbind.socket rpcbind.service; do
+    security_unit "$unit"
+  done
+  if [[ "$selected_role" == pi ]]; then
+    security_unit pi-guard.service
+    security_unit nftables.service
+    diag_show 'Wi-Fi ingress table (presence is not policy validation)' nft list table inet pi_guard
+    printf 'NOTE: pi_guard reference policy blocks new Wi-Fi SSH/DNS/DHCP-server traffic; recovery AP requires a separate policy.\n'
+  else
+    printf 'NOTE: Pi-specific ingress policy is not evaluated on Host.\n'
+  fi
+  diag_show 'Firewall table inventory' nft list tables
+  printf '\nUse security audit for additional local evidence. No configuration changed.\n'
+}
+security_audit() {
+  security_status || return 1
+  printf '\n=== Additional security evidence ===\n'
+  security_filtered 'Configured BlueZ General settings (not runtime proof)' \
+    '/^[[:space:]]*\[/ {general=($0 ~ /^[[:space:]]*\[General\][[:space:]]*$/)} general && /^[[:space:]]*(DiscoverableTimeout|PairableTimeout|AlwaysPairable|JustWorksRepairing|SecureConnections|DebugKeys|ControllerMode)[[:space:]]*=/ {print}' \
+    cat /etc/bluetooth/main.conf
+  diag_show 'Controller management settings' btmgmt info
+  diag_show 'Bluetooth connections (AUTH/ENCRYPT flags, not negotiated key type)' hcitool con
+  diag_show 'Paired devices' bluetoothctl devices Paired
+  diag_show 'Trusted devices' bluetoothctl devices Trusted
+  diag_show 'IPv4 routes' ip -4 route
+  diag_show 'IPv6 routes' ip -6 route
+  diag_show 'Active nftables ruleset (inspect manually)' nft list ruleset
+  printf '\nReview identifiers, addresses, device names and firewall details before sharing this output.\n'
+  printf 'No pairing, service restart, package installation, scan, connectivity test or rule change performed.\n'
+}
+
 confirm() {
   local answer
   printf 'Proceed? Type YES to confirm: ' >&2
@@ -591,6 +659,8 @@ tui() {
       '[Bluetooth Monitor]'
       '[Network Diagnostics]'
       '[Network Benchmark]'
+      '[Security Status]'
+      '[Security Audit]'
       '[Logs]'
       '[Exit]'
     )
@@ -644,6 +714,8 @@ tui() {
           printf 'Start the PAN server on Pi first. TCP benchmark may temporarily saturate PAN.\n'
           run_action bench_pan
         fi ;;
+      '[Security Status]') security_status ;;
+      '[Security Audit]') security_audit ;;
       '[Logs]') journalctl -u pi-pan-guardian-pan.service -u pi-pan-guardian-recovery.service -u NetworkManager -n 70 --no-pager || true ;;
       '[Exit]'|'') return 0 ;;
     esac
@@ -654,6 +726,7 @@ usage() {
   cat <<USAGE
 Usage: pi-panctl {status|tui|demo pi|host|pan configure|pan ensure|wifi profiles|wifi connect|wifi scan|bt info|bt quality [hciN MAC]|bt monitor [hciN MAC]|
                   diagnose [hciN MAC]|bench serve|bench pan [--udp]|bench wan|
+                  security status|security audit|
                   recovery setup|recovery password|recovery start|recovery stop|
                   recovery enable|recovery disable|recovery legacy-disable|recovery check}
 Network mutations require root. Do not restart bluetooth, rfkill, or NetworkManager.
@@ -670,6 +743,9 @@ case "${1:-}" in
   bt)
     case "${2:-}" in info) bt_info ;; quality) bt_quality "${@:3}" ;; monitor) bt_monitor "${@:3}" ;; *) usage; exit 2 ;; esac ;;
   diagnose) network_diagnose "${@:2}" ;;
+  security)
+    [[ $# == 2 ]] || fail 'Usage: pi-panctl security status|audit'
+    case "$2" in status) security_status ;; audit) security_audit ;; *) usage; exit 2 ;; esac ;;
   bench)
     case "${2:-}" in
       serve) [[ $# == 2 ]] || fail 'Unexpected arguments.'; bench_serve ;;
